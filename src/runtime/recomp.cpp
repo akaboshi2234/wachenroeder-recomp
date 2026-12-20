@@ -3,6 +3,8 @@
 #include <fstream>
 #include <sstream>
 
+#include "platform/fs.hpp"
+
 namespace wach {
 
 namespace {
@@ -261,7 +263,7 @@ std::string BlockRegistry::to_jsonl() const {
 }
 
 bool BlockRegistry::write_jsonl_file(const std::string& path, std::string* error) const {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(fs::path_from_utf8(path), std::ios::binary | std::ios::trunc);
     if (!out) {
         if (error != nullptr) {
             *error = "cannot open fallback log for writing: " + path;

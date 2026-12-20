@@ -1,3 +1,6 @@
+// Keep our own main() on every platform: SDL_main.h otherwise renames main to
+// SDL_main on Windows when SDL.h is included.
+#define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include "platform/sdl3_platform.hpp"
 #include "runtime/smpc.hpp"

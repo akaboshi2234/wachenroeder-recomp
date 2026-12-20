@@ -20,7 +20,6 @@ constexpr u16 kSrTrace = 0x8000;
 constexpr u32 kSizeBytes[3] = {1u, 2u, 4u};
 constexpr u32 kSizeMask[3] = {0xFFu, 0xFFFFu, 0xFFFFFFFFu};
 constexpr u32 kSignBit[3] = {0x80u, 0x8000u, 0x80000000u};
-constexpr u32 kSizeBits[3] = {8u, 16u, 32u};
 
 inline u32 sign_extend8(u32 v) {
     return static_cast<u32>(static_cast<i32>(static_cast<i8>(static_cast<u8>(v & 0xFFu))));

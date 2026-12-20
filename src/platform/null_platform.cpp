@@ -4,6 +4,8 @@
 #include <fstream>
 #include <vector>
 
+#include "platform/fs.hpp"
+
 namespace wach::platform {
 
 bool NullPlatform::init(const PlatformConfig& config, std::string* error) {
@@ -61,7 +63,7 @@ bool NullPlatform::save_screenshot(const std::string& path, std::string* error) 
         }
         return false;
     }
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(fs::path_from_utf8(path), std::ios::binary | std::ios::trunc);
     if (!out) {
         if (error != nullptr) {
             *error = "cannot open screenshot file for writing: " + path;

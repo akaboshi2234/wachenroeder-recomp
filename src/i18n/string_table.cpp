@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "i18n/json_mini.hpp"
+#include "platform/fs.hpp"
 
 namespace wach::i18n {
 
@@ -218,7 +219,7 @@ bool StringTable::load_from_string(std::string_view json_text, std::string* erro
 }
 
 bool StringTable::load_file(const std::string& path, std::string* error) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(fs::path_from_utf8(path), std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             *error = "cannot open string table: " + path;

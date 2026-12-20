@@ -122,6 +122,7 @@ Details and task breakdown: [`docs/roadmap.md`](docs/roadmap.md).
 ```
 wachenroeder-recomp/
 ├── CMakeLists.txt, CMakePresets.json      C++20 build (Ninja, optional SDL3, null backend always)
+├── .github/workflows/ci.yml               CI matrix: Linux (GCC/Clang) + Windows (MSVC/clang-cl) build & tests
 ├── game.cfg                               per-game declaration (observed disc facts + TODO(re))
 ├── config.toml                            runtime/user options; enhancements off by default
 ├── glossary.json                          proper nouns, setting terms, intentional German terms
@@ -191,38 +192,84 @@ python tools/recomp/sh2_disasm.py --binary extracted/0.bin --base 0x06004000 --c
 python -m unittest discover -s tools/tests -v
 ```
 
-## 5. Quick start (C++ build)
+## 5. Building on Windows and Linux
 
-Requires CMake ≥ 3.24, Ninja, and a C++20 compiler (MSVC 2022, clang-cl, GCC 12+, or Clang 15+). SDL3 is
-optional; without it the build produces only the headless `NullPlatform` backend. A verified Linux
-walkthrough (toolchain, SDL3 3.4 notes, Track 1 cooking, headless screenshot) is in
+The same C++20 source tree builds on **Windows** (MSVC 2022 or clang-cl) and **Linux** (GCC 12+ or
+Clang 15+) with the shared CMake presets `windows-release` / `linux-release`. Requires CMake ≥ 3.24,
+Ninja, and a C++20 compiler. SDL3 is optional: when CMake cannot find it, the build still succeeds with
+the headless `NullPlatform` backend and the executable prints a warning before falling back to it.
+
+**Windows prerequisites:** Visual Studio 2022 Build Tools ("Desktop development with C++") and run the
+commands from an **x64 Developer PowerShell / Native Tools Command Prompt** (plain PowerShell/cmd has no
+`cl.exe` or Windows SDK on the environment, and the presets use Ninja). For clang-cl, install LLVM and set
+`CC=clang-cl` / `CXX=clang-cl` in that same MSVC environment, using a fresh build directory. If you also
+provide SDL3 (official SDL3-devel/vcpkg package), put `SDL3.dll` next to `wach.exe` or on `PATH` for the
+shared build; a static SDL3 package needs no DLL. Without SDL3 the presets build headless-only.
+
+**Linux prerequisites:** `g++` or `clang++`, plus `ninja-build`; the optional SDL3 package
+(`libsdl3-dev`, tested with SDL3 3.4) enables the SDL3 window/audio backend. A verified Linux walkthrough
+(toolchain, SDL3 3.4 notes, Track 1 cooking, headless screenshot) is in
 [`docs/setup-linux.md`](docs/setup-linux.md).
 
-```bash
-cmake --preset windows-release        # or linux-release; add -DWACH_ENABLE_SDL3=OFF to skip SDL3 detection
+```powershell
+# Windows (Developer PowerShell for VS 2022, x64)
+cmake --preset windows-release        # add -DWACH_ENABLE_SDL3=OFF to skip SDL3 detection
 cmake --build --preset windows-release
-ctest --test-dir build/windows-release --output-on-failure   # C++ component self-tests (wach_selftest)
-./build/windows-release/wach --headless --frames 3 --config config.toml
-./build/windows-release/wach --print-config --config config.toml
+ctest --test-dir build/windows-release --output-on-failure   # C++ self-tests (wach_selftest, wach_pad_test)
+./build/windows-release/wach.exe --headless --frames 3 --config config.toml
+./build/windows-release/wach.exe --print-config --config config.toml
 ```
+
+```bash
+# Linux
+cmake --preset linux-release          # add -DWACH_ENABLE_SDL3=OFF to force the headless null backend
+cmake --build --preset linux-release
+ctest --test-dir build/linux-release --output-on-failure
+./build/linux-release/wach --headless --frames 3 --config config.toml
+./build/linux-release/wach --print-config --config config.toml
+python3 -m unittest discover -s tools/tests -v
+```
+
+### Portability and CI
+
+- **Platform isolation:** OS-specific code lives in `src/platform/` (`fs`, `NullPlatform`, optional
+  `Sdl3Platform`) and the Windows-only UTF-8 command-line/console setup in `src/main.cpp`; the Saturn core
+  is platform-neutral C++20. `_WIN32` guards exist only in `src/main.cpp` and in
+  `tests/self_test.cpp` (drive-letter path expectations). SDL headers are included only by
+  `src/platform/sdl3_platform.cpp` and `tests/pad_sdl.cpp`, both defining `SDL_MAIN_HANDLED` so the
+  project `main()` is always the entry point on Windows too.
+- **UTF-8 paths everywhere:** all path strings in the host layer are UTF-8. `fs::path_from_utf8` /
+  `fs::utf8_from_path` bridge to `std::filesystem::path` so non-ASCII paths (e.g. `Wachenröder`) work on
+  Windows, where the narrow `std::string` filesystem/stream APIs use the ANSI code page instead. On
+  Windows, `main` re-reads the UTF-16 command line via `CommandLineToArgvW` and converts it to UTF-8.
+  `fs::replace_file` is the single atomic save replacement helper: `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`
+  on Windows, POSIX `rename` semantics elsewhere (an existing save file is always replaced).
+- **Compiler flags:** MSVC/clang-cl use `/W4 /permissive- /utf-8 /Zc:__cplusplus /bigobj` plus `NOMINMAX`,
+  `WIN32_LEAN_AND_MEAN` and `_CRT_SECURE_NO_WARNINGS`; GCC/Clang use `-Wall -Wextra -Wpedantic -Wshadow`.
+  `-DWACH_WARNINGS_AS_ERRORS=ON` promotes warnings to errors on either platform.
+- **CI matrix:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) configures, builds and tests with
+  the presets on `ubuntu-latest` (GCC with `SDL3=OFF`, Clang with `SDL3=ON` — falling back headless when the
+  package is absent) and on `windows-latest` (MSVC and clang-cl). Each job runs CTest and a headless smoke
+  run; Linux also runs the Python tooling suite, and Windows also smoke-tests a non-ASCII config path.
 
 Without a disc the executable validates the configuration, loads the selected external string table, runs N
 stub frames and prints fallback-block counters. With a user-supplied disc image (--disc), the M1 runtime
 boots the machine via the clean-room HLE IPL work area and runs real Saturn code; --frames N limits the
 number of 60 Hz frames, --fallback-log PATH exports non-recompiled basic blocks as JSONL, --trace-out
 writes deterministic per-frame checkpoints and --screenshot saves the last frame. WACH_BUILD_TESTS=ON (the
-default) builds 	ests/self_test.cpp, which needs no game dumps or BIOS and covers the TOML/JSON parsers,
+default) builds `tests/self_test.cpp`, which needs no game dumps or BIOS and covers the TOML/JSON parsers,
 string tables, text layout, locale fallback, recomp registry/JSONL writer, bus/devices, BIOS/backup RAM, SH-2
-interpreter, framebuffer, mixer and filesystem helpers.
+interpreter, framebuffer, mixer and filesystem helpers (including UTF-8 paths and save replacement). With
+SDL3 present, `tests/pad_sdl.cpp` is also built as `wach_pad_test` (virtual gamepad, dummy video/audio).
 
 Local recompilation prototype (BYOA; every output stays on your machine and is gitignored):
 
-`ash
+```bash
 # 1. Cook Track 1 from your own dump, extract "0;1" locally, then run the interpreter while
 #    logging executed blocks:
 python tools/disc/cook_track1.py --disc "path/to/Wachenroeder (Japan).chd" --out cache/track1.iso
 python tools/disc/extract_files.py --disc cache/track1.iso --out cache/extracted --name "0;1"
-./build/windows-release/wach --headless --frames 380 --disc cache/track1.iso \
+./build/linux-release/wach --headless --frames 380 --disc cache/track1.iso \
     --fallback-log cache/fallback.jsonl
 # 2. Recover basic blocks and lower them to readable C++ (never committed):
 python tools/recomp/discover.py --binary cache/extracted/0 --base 0x06004000 \
@@ -233,10 +280,12 @@ python tools/recomp/lift.py --binary cache/extracted/0 --base 0x06004000 \
 #    Or run the whole discover/lift/AOT-build/verify flow with tools/recomp/aot_pipeline.py.
 ```
 
-> **Verification status of v0.0.1:** the Python suite (python -m unittest discover -s tools/tests) passes
-> all 44 tests and the C++ self-tests pass (wach_selftest). Runtime + recompiler tooling build cleanly with
-> MSVC 19.50 (BuildTools 18) + CMake + Ninja with /W4 /permissive- /utf-8 /WX; SDL3 was not present in the
-> build environment, so only the headless NullPlatform backend was exercised. With the user's own Japanese
+> **Verification status:** the Python suite (`python3 -m unittest discover -s tools/tests`) passes and the
+> C++ self-tests pass (`wach_selftest`, plus `wach_pad_test` when SDL3 is available). The runtime and
+> recompiler tooling build cleanly on Linux (GCC/Clang + Ninja with `-Wall -Wextra -Wpedantic -Wshadow` /
+> `-Werror`) and previously with MSVC 19.50 /W4 /permissive- /utf-8 /WX + Ninja (headless, SDL3 absent);
+> Windows MSVC and clang-cl are now exercised by the GitHub Actions matrix (`.github/workflows/ci.yml`).
+> With the user's own Japanese
 > CHD cooked locally to a temporary .iso, the interpreter boot path reaches the title screen and the
 > Start-menu/prologue, and a first locally generated block set compiles and executes through the AOT
 > dispatcher. On the boot/title 380-frame run, AOT and interpreter checkpoint traces match on all six

@@ -3,6 +3,8 @@
 #include <cstring>
 #include <fstream>
 
+#include "platform/fs.hpp"
+
 namespace wach {
 
 bool Bios::load_bytes(std::span<const u8> data, std::string* error) {
@@ -20,7 +22,7 @@ bool Bios::load_bytes(std::span<const u8> data, std::string* error) {
 }
 
 bool Bios::load_file(const std::string& path, std::string* error) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(fs::path_from_utf8(path), std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             *error = "cannot open BIOS file: " + path;

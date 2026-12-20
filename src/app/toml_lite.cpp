@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "i18n/encoding.hpp"
+#include "platform/fs.hpp"
 
 namespace wach::toml {
 
@@ -449,7 +450,7 @@ bool parse(std::string_view text, Table& out, std::string* error) {
 }
 
 bool parse_file(const std::string& path, Table& out, std::string* error) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(fs::path_from_utf8(path), std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             *error = "cannot open TOML file: " + path;

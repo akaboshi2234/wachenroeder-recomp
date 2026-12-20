@@ -592,7 +592,7 @@ int run(int argc, char** argv) {
             platform_backend->shutdown();
             return error_config("cannot create trace output directory: " + dir_error);
         }
-        trace_file.open(trace_path, std::ios::binary | std::ios::trunc);
+        trace_file.open(fs::path_from_utf8(trace_path), std::ios::binary | std::ios::trunc);
         if (!trace_file) {
             platform_backend->shutdown();
             return error_config("cannot open trace output for writing: " + trace_path);
@@ -623,16 +623,16 @@ int run(int argc, char** argv) {
             replay.push_back(p);
         }
     }
-    const std::filesystem::path save_dir = fs::resolve_path(config_dir, cfg.saves_dir_rel);
-    const auto save_path = save_dir / cfg.backup_ram_file;
+    const std::filesystem::path save_dir = fs::path_from_utf8(fs::resolve_path(config_dir, cfg.saves_dir_rel));
+    const auto save_path = save_dir / fs::path_from_utf8(cfg.backup_ram_file);
     std::error_code io;
     if (!disc_path.empty()) {
-        if (cfg.backup_ram_file.empty() || save_path.filename() != cfg.backup_ram_file ||
+        if (cfg.backup_ram_file.empty() || fs::utf8_from_path(save_path.filename()) != cfg.backup_ram_file ||
             cfg.backup_ram_file == "." || cfg.backup_ram_file == "..") return error_config("invalid backup filename");
         std::filesystem::create_directories(save_dir, io);
         if (io) return error_config(io.message());
         if (std::filesystem::exists(save_path, io)) {
-            if (!system.backup().load_file(save_path.string(), &system_error)) return error_config(system_error);
+            if (!system.backup().load_file(fs::utf8_from_path(save_path), &system_error)) return error_config(system_error);
         } else if (io) return error_config(io.message());
         else system.backup().clear();
     }
@@ -653,12 +653,14 @@ int run(int argc, char** argv) {
         system.smpc().set_pad1(static_cast<u16>(buttons));
         system.run_frame();
         if (!disc_path.empty() && system.backup().dirty()) {
-            const auto staging = save_path.string() + ".pending";
-            if (!std::filesystem::create_directory(staging, io)) return error_runtime("cannot stage save: " + staging);
-            const auto tmp = std::filesystem::path(staging) / "image";
-            if (!system.backup().save_file(tmp.string(), &system_error)) return error_runtime(system_error);
-            std::filesystem::rename(tmp, save_path, io);
-            if (io) return error_runtime("cannot replace save: " + io.message());
+            const std::string staging_utf8 = fs::utf8_from_path(save_path) + ".pending";
+            const auto staging = fs::path_from_utf8(staging_utf8);
+            if (!std::filesystem::create_directory(staging, io)) return error_runtime("cannot stage save: " + staging_utf8);
+            const auto tmp = staging / "image";
+            if (!system.backup().save_file(fs::utf8_from_path(tmp), &system_error)) return error_runtime(system_error);
+            if (!fs::replace_file(fs::utf8_from_path(tmp), fs::utf8_from_path(save_path), &system_error)) {
+                return error_runtime(system_error);
+            }
             std::filesystem::remove(staging, io);
             system.backup().clear_dirty();
         }

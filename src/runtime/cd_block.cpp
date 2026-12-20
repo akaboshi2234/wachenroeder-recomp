@@ -18,7 +18,7 @@ constexpr u32 kPortInfo = 0x98000u;
 constexpr u32 kPortData = 0x18000u;
 
 // Status (CR1 high byte).
-constexpr u8 kStatBusy = 0x00;
+constexpr u8 kStatBusy [[maybe_unused]] = 0x00;
 constexpr u8 kStatPause = 0x01;
 constexpr u8 kStatPlay = 0x03;
 constexpr u8 kStatOpen = 0x06;
@@ -35,7 +35,7 @@ constexpr u16 kHirqPend = 0x0010;
 constexpr u16 kHirqDchg = 0x0020;
 constexpr u16 kHirqEsel = 0x0040;
 constexpr u16 kHirqEhst = 0x0080;
-constexpr u16 kHirqEcpy = 0x0100;
+constexpr u16 kHirqEcpy [[maybe_unused]] = 0x0100;
 constexpr u16 kHirqEfls = 0x0200;
 constexpr u16 kHirqScdq = 0x0400;
 
@@ -474,7 +474,7 @@ void CdBlock::fill_directory_entries(bool is_offset, u32 fid) {
     for (DirRecord& d : fileinfo_) {
         d = DirRecord{};
     }
-    const auto copy_entry = [this](DirRecord& dst, const DirRecord& src) {
+    const auto copy_entry = [](DirRecord& dst, const DirRecord& src) {
         dst = src;
         dst.lba += kFadOffset;  // GFS file records carry FAD (LBA + 150)
     };

@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main, auto/dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.compiler }} (SDL3 ${{ matrix.sdl3 }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+            sdl3: "OFF"
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+            sdl3: "ON"
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang
+          if [ "${{ matrix.sdl3 }}" = "ON" ]; then
+            # SDL3 is optional: if the runner has no -dev package, CMake falls
+            # back to the headless NullPlatform backend (tested by the build).
+            sudo apt-get install -y libsdl3-dev || echo "libsdl3-dev unavailable; will build headless fallback"
+          fi
+
+      - name: Configure
+        run: >-
+          cmake --preset linux-release
+          -DWACH_ENABLE_SDL3=${{ matrix.sdl3 }}
+          -DWACH_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset linux-release
+
+      - name: C++ self-tests (CTest)
+        run: ctest --test-dir build/linux-release --output-on-failure
+
+      - name: Python tooling tests
+        if: matrix.compiler == 'gcc'
+        run: python3 -m unittest discover -s tools/tests -v
+
+      - name: Headless smoke run
+        run: |
+          ./build/linux-release/wach --headless --frames 3 --config config.toml
+          ./build/linux-release/wach --print-config --config config.toml > /dev/null
+
+  windows:
+    name: Windows ${{ matrix.toolchain }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - toolchain: msvc
+          - toolchain: clang-cl
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Select compiler and ensure Ninja
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y
+          }
+          if ('${{ matrix.toolchain }}' -eq 'clang-cl') {
+            if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+              choco install llvm --no-progress -y
+              "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+            }
+            "CC=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+
+      - name: Configure
+        run: cmake --preset windows-release -DWACH_ENABLE_SDL3=ON
+
+      - name: Build
+        run: cmake --build --preset windows-release
+
+      - name: C++ self-tests (CTest)
+        run: ctest --test-dir build/windows-release --output-on-failure
+
+      - name: Headless smoke run (ASCII and non-ASCII config path)
+        shell: pwsh
+        run: |
+          .\build\windows-release\wach.exe --headless --frames 3 --config config.toml
+          .\build\windows-release\wach.exe --print-config --config config.toml | Out-Null
+          $dir = "build\Wachenröder CI"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item config.toml, game.cfg -Destination $dir
+          Copy-Item strings -Destination $dir -Recurse
+          .\build\windows-release\wach.exe --headless --frames 1 --config "$dir\config.toml" | Out-Null

@@ -4,6 +4,8 @@
 #include <iomanip>
 #include <algorithm>
 
+#include "platform/fs.hpp"
+
 namespace wach {
 
 Cdda::Cdda() = default;
@@ -28,7 +30,7 @@ bool Cdda::play(u8 track_number, bool loop, u32 offset, u32 length) {
         if (track.number == track_number && offset < track.frames && track_number < files_.size()) {
             stop();
             if (!files_[track_number].empty()) {
-                stream_.open(files_[track_number], std::ios::binary);
+                stream_.open(fs::path_from_utf8(files_[track_number]), std::ios::binary);
                 if (!stream_) return false;
             }
             playing_ = true;
@@ -63,7 +65,7 @@ bool Cdda::advance(u32 frames) {
 
 void Cdda::open_cue(const std::string& path, u32 lba) {
     reset();
-    const std::filesystem::path cue(path);
+    const std::filesystem::path cue = fs::path_from_utf8(path);
     if (cue.extension() != ".cue" && cue.extension() != ".CUE") return;
     std::ifstream input(cue);
     std::string line, file, mode;
@@ -79,13 +81,13 @@ void Cdda::open_cue(const std::string& path, u32 lba) {
         char a, b;
         if (!(row >> index >> m >> a >> s >> b >> f) || index != 1) continue;
         if (number != tracks_.size() + 2 || number > 99 || a != ':' || b != ':' || m > 99 || s >= 60 || f >= 75) return;
-        const auto bin = cue.parent_path() / file;
+        const auto bin = cue.parent_path() / fs::path_from_utf8(file);
         std::error_code ec;
         const auto bytes = std::filesystem::file_size(bin, ec);
         const u32 gap = (m * 60 + s) * 75 + f;
         if (ec || bytes % 2352 || bytes / 2352 <= gap || bytes / 2352 > 450000) return;
         const auto total = static_cast<u32>(bytes / 2352);
-        files_[number] = bin.string();
+        files_[number] = fs::utf8_from_path(bin);
         tracks_.push_back({static_cast<u8>(number), lba + gap, total - gap, gap});
         lba += total;
     }

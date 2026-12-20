@@ -38,13 +38,14 @@ int g_failures = 0;
 
 // Resolves a repository-relative path against WACH_TEST_SOURCE_DIR.
 std::string source_path(const std::string& relative) {
-    return (std::filesystem::path(WACH_TEST_SOURCE_DIR) / relative).generic_string();
+    return wach::fs::utf8_from_path(wach::fs::path_from_utf8(WACH_TEST_SOURCE_DIR) /
+                                    wach::fs::path_from_utf8(relative));
 }
 
 // Per-run scratch directory under the OS temp directory.
 std::string scratch_dir() {
     static const std::string dir =
-        (std::filesystem::temp_directory_path() / "wach_selftest_scratch").generic_string();
+        wach::fs::utf8_from_path(std::filesystem::temp_directory_path() / "wach_selftest_scratch");
     return dir;
 }
 
@@ -993,7 +994,7 @@ void test_fs() {
 #else
     CHECK(fs::resolve_path("base/repo", "C:/abs/x.txt") == "base/repo/C:/abs/x.txt");
 #endif
-    const std::string abs_path = (std::filesystem::temp_directory_path() / "wach_abs_x.txt").generic_string();
+    const std::string abs_path = fs::utf8_from_path(std::filesystem::temp_directory_path() / "wach_abs_x.txt");
     CHECK(fs::resolve_path("base/repo", abs_path) == abs_path);
     CHECK(fs::is_regular_file(source_path("config.toml")));
     CHECK(fs::is_directory(source_path("src")));
@@ -1001,7 +1002,7 @@ void test_fs() {
 
     const std::string dir = scratch_dir() + "/fs";
     std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
+    std::filesystem::remove_all(fs::path_from_utf8(dir), ec);
     CHECK(fs::ensure_directory(dir + "/a/b", &error));
     const std::string file = dir + "/a/b/test.txt";
     CHECK(fs::write_text_file(file, "hello\n", &error));
@@ -1019,14 +1020,37 @@ void test_fs() {
     CHECK(!error.empty());
     CHECK(fs::ensure_parent_directory(dir + "/x/y/z.txt", &error));
     CHECK(fs::is_directory(dir + "/x/y"));
-    std::filesystem::remove_all(dir, ec);
+
+    // UTF-8 paths (non-ASCII characters) must work on Windows and Linux alike.
+    const std::string unicode_file = dir + "/a/b/Wachenr\xC3\xB6" "der_" "\xE8\xAA\xAD" ".txt";
+    CHECK(fs::write_text_file(unicode_file, "caf\xC3\xA9\n", &error));
+    CHECK(fs::is_regular_file(unicode_file));
+    text.clear();
+    CHECK(fs::read_text_file(unicode_file, text, &error));
+    CHECK_EQ(text, std::string("caf\xC3\xA9\n"));
+
+    // replace_file must overwrite an existing destination (rename semantics).
+    CHECK(fs::ensure_directory(dir + "/replace", &error));
+    const std::string replace_src = dir + "/replace/src.bin";
+    const std::string replace_dst = dir + "/replace/dst.bin";
+    CHECK(fs::write_text_file(replace_src, "new", &error));
+    CHECK(fs::write_text_file(replace_dst, "old", &error));
+    CHECK(fs::replace_file(replace_src, replace_dst, &error));
+    text.clear();
+    CHECK(fs::read_text_file(replace_dst, text, &error));
+    CHECK_EQ(text, std::string("new"));
+    CHECK(!fs::is_regular_file(replace_src));
+    CHECK(!fs::replace_file(dir + "/replace/missing.bin", replace_dst, &error));
+    CHECK(!error.empty());
+
+    std::filesystem::remove_all(fs::path_from_utf8(dir), ec);
 }
 
 }  // namespace
 
 int main() {
     std::error_code ec;
-    std::filesystem::create_directories(scratch_dir(), ec);
+    std::filesystem::create_directories(wach::fs::path_from_utf8(scratch_dir()), ec);
     test_toml();
     test_game_profile();
     test_json_mini();
@@ -1043,7 +1067,7 @@ int main() {
     test_sound_irq_register_save();
     test_video_audio();
     test_fs();
-    std::filesystem::remove_all(scratch_dir(), ec);
+    std::filesystem::remove_all(wach::fs::path_from_utf8(scratch_dir()), ec);
     if (g_failures == 0) {
         std::cout << "ALL C++ SELF-TESTS PASSED\n";
         return 0;

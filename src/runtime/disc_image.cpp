@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <sstream>
 
+#include "platform/fs.hpp"
+
 namespace wach {
 
 namespace {
@@ -57,12 +59,12 @@ void DiscImage::close() {
 
 bool DiscImage::parse_cue_track1(const std::string& cue_path, std::string& bin_path, std::string& mode,
                                   u64& index01_frames, std::string& error) {
-    std::ifstream cue(cue_path);
+    std::ifstream cue(fs::path_from_utf8(cue_path));
     if (!cue) {
         error = "cannot open CUE sheet: " + cue_path;
         return false;
     }
-    const std::filesystem::path cue_dir = std::filesystem::path(cue_path).parent_path();
+    const std::filesystem::path cue_dir = fs::path_from_utf8(cue_path).parent_path();
     std::string current_file;
     bool in_track1 = false;
     bool found_track1 = false;
@@ -132,7 +134,7 @@ bool DiscImage::parse_cue_track1(const std::string& cue_path, std::string& bin_p
         return false;
     }
     if (!bin_path.empty() && bin_path[0] != '/' && bin_path[0] != '\\' && !(bin_path.size() > 1 && bin_path[1] == ':')) {
-        bin_path = (cue_dir / bin_path).generic_string();
+        bin_path = fs::utf8_from_path(cue_dir / fs::path_from_utf8(bin_path));
     }
     return true;
 }
@@ -141,7 +143,7 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
     close();
     std::string error;
     path_ = path;
-    const std::string ext = upper(std::filesystem::path(path).extension().string());
+    const std::string ext = upper(fs::utf8_from_path(fs::path_from_utf8(path).extension()));
     std::string data_path = path;
     u64 index01 = 0;
     std::string cue_mode;
@@ -182,7 +184,7 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
         return false;
     }
 
-    file_.open(data_path, std::ios::binary);
+    file_.open(fs::path_from_utf8(data_path), std::ios::binary);
     if (!file_) {
         if (error_out != nullptr) {
             *error_out = "cannot open track image: " + data_path;

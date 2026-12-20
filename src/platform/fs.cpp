@@ -4,11 +4,28 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace wach::fs {
 
-namespace {
+std::filesystem::path path_from_utf8(const std::string& utf8) {
+    // Unconditionally wrap the bytes as char8_t so the path constructor treats
+    // them as UTF-8 on Windows as well (Linux/BSD narrow paths are already UTF-8).
+    const auto* data = reinterpret_cast<const char8_t*>(utf8.data());
+    return std::filesystem::path(std::u8string(data, utf8.size()));
+}
 
-std::filesystem::path to_path(const std::string& text) { return std::filesystem::path(text); }
+std::string utf8_from_path(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
+namespace {
 
 std::string error_text(const std::string& what, const std::string& path, const std::error_code& ec) {
     return what + ": " + path + (ec ? " (" + ec.message() + ")" : std::string());
@@ -18,24 +35,24 @@ std::string error_text(const std::string& what, const std::string& path, const s
 
 bool exists(const std::string& path) {
     std::error_code ec;
-    const bool result = std::filesystem::exists(to_path(path), ec);
+    const bool result = std::filesystem::exists(path_from_utf8(path), ec);
     return !ec && result;
 }
 
 bool is_regular_file(const std::string& path) {
     std::error_code ec;
-    const bool result = std::filesystem::is_regular_file(to_path(path), ec);
+    const bool result = std::filesystem::is_regular_file(path_from_utf8(path), ec);
     return !ec && result;
 }
 
 bool is_directory(const std::string& path) {
     std::error_code ec;
-    const bool result = std::filesystem::is_directory(to_path(path), ec);
+    const bool result = std::filesystem::is_directory(path_from_utf8(path), ec);
     return !ec && result;
 }
 
 bool read_text_file(const std::string& path, std::string& out, std::string* error) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path_from_utf8(path), std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             *error = "cannot open file for reading: " + path;
@@ -55,7 +72,7 @@ bool read_text_file(const std::string& path, std::string& out, std::string* erro
 }
 
 bool read_binary_file(const std::string& path, std::vector<u8>& out, std::string* error) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path_from_utf8(path), std::ios::binary);
     if (!in) {
         if (error != nullptr) {
             *error = "cannot open file for reading: " + path;
@@ -86,7 +103,7 @@ bool read_binary_file(const std::string& path, std::vector<u8>& out, std::string
 }
 
 bool write_text_file(const std::string& path, std::string_view data, std::string* error) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(path_from_utf8(path), std::ios::binary | std::ios::trunc);
     if (!out) {
         if (error != nullptr) {
             *error = "cannot open file for writing: " + path;
@@ -104,7 +121,7 @@ bool write_text_file(const std::string& path, std::string_view data, std::string
 }
 
 bool write_binary_file(const std::string& path, std::span<const u8> data, std::string* error) {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(path_from_utf8(path), std::ios::binary | std::ios::trunc);
     if (!out) {
         if (error != nullptr) {
             *error = "cannot open file for writing: " + path;
@@ -127,15 +144,15 @@ std::string resolve_path(const std::string& base_dir, const std::string& path) {
     if (path.empty()) {
         return {};
     }
-    const std::filesystem::path p = to_path(path);
+    const std::filesystem::path p = path_from_utf8(path);
     if (p.is_absolute() || base_dir.empty()) {
-        return p.lexically_normal().generic_string();
+        return utf8_from_path(p.lexically_normal());
     }
-    return (to_path(base_dir) / p).lexically_normal().generic_string();
+    return utf8_from_path((path_from_utf8(base_dir) / p).lexically_normal());
 }
 
 std::string parent_directory(const std::string& path) {
-    return to_path(path).parent_path().generic_string();
+    return utf8_from_path(path_from_utf8(path).parent_path());
 }
 
 bool ensure_directory(const std::string& path, std::string* error) {
@@ -143,7 +160,7 @@ bool ensure_directory(const std::string& path, std::string* error) {
         return true;
     }
     std::error_code ec;
-    std::filesystem::create_directories(to_path(path), ec);
+    std::filesystem::create_directories(path_from_utf8(path), ec);
     if (ec) {
         if (error != nullptr) {
             *error = error_text("cannot create directory", path, ec);
@@ -173,7 +190,33 @@ std::string current_directory() {
     if (ec) {
         return ".";
     }
-    return cwd.generic_string();
+    return utf8_from_path(cwd);
+}
+
+bool replace_file(const std::string& from, const std::string& to, std::string* error) {
+#ifdef _WIN32
+    const std::filesystem::path source = path_from_utf8(from);
+    const std::filesystem::path target = path_from_utf8(to);
+    if (::MoveFileExW(source.c_str(), target.c_str(),
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
+        if (error != nullptr) {
+            const std::error_code ec(static_cast<int>(::GetLastError()), std::system_category());
+            *error = error_text("cannot replace file", to, ec);
+        }
+        return false;
+    }
+    return true;
+#else
+    std::error_code ec;
+    std::filesystem::rename(path_from_utf8(from), path_from_utf8(to), ec);
+    if (ec) {
+        if (error != nullptr) {
+            *error = error_text("cannot replace file", to, ec);
+        }
+        return false;
+    }
+    return true;
+#endif
 }
 
 }  // namespace wach::fs

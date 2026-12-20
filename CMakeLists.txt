@@ -25,7 +25,7 @@ option(WACH_BUILD_TESTS "Build the C++ component self-tests (CTest)" ON)
 # ---------------------------------------------------------------------------
 function(wach_apply_warnings target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus /bigobj)
         if(WACH_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
         endif()
@@ -105,6 +105,11 @@ endif()
 add_library(wach_core STATIC ${WACH_CORE_SOURCES})
 target_include_directories(wach_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(wach_core PUBLIC WACH_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+    # NOMINMAX keeps std::min/std::max working next to any Windows SDK headers;
+    # _CRT_SECURE_NO_WARNINGS silences MSVC C4996 on std::getenv in app.cpp.
+    target_compile_definitions(wach_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+endif()
 wach_apply_warnings(wach_core)
 
 # ---------------------------------------------------------------------------
@@ -138,6 +143,10 @@ add_executable(wach
 )
 target_link_libraries(wach PRIVATE wach_core)
 target_include_directories(wach PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+if(WIN32)
+    # CommandLineToArgvW (UTF-8 command-line conversion in src/main.cpp).
+    target_link_libraries(wach PRIVATE shell32)
+endif()
 if(WACH_SDL3_AVAILABLE)
     target_link_libraries(wach PRIVATE wach_platform_sdl3)
     target_compile_definitions(wach PRIVATE WACH_HAVE_SDL3=1)
@@ -168,6 +177,7 @@ endif()
 # Summary
 # ---------------------------------------------------------------------------
 message(STATUS "wachenroeder-recomp ${PROJECT_VERSION}")
+message(STATUS "  Platform     : ${CMAKE_SYSTEM_NAME} (${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION})")
 message(STATUS "  C++ standard : ${CMAKE_CXX_STANDARD}")
 message(STATUS "  Build type   : ${CMAKE_BUILD_TYPE}")
 message(STATUS "  SDL3 backend : ${WACH_SDL3_AVAILABLE}")

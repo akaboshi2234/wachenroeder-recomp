@@ -917,7 +917,18 @@ void Vdp1::fill_generic_quad(const Command& cmd, const Point& tl, const Point& b
         if (hit_count < 2) {
             continue;
         }
-        std::sort(hits, hits + hit_count, [](const Hit& a, const Hit& b) { return a.x < b.x; });
+        // Insertion sort at most four scanline crossings (kept local instead of
+        // std::sort: libstdc++ 16 triggers a false -Warray-bounds warning on a
+        // fixed-size stack array when it is inlined here).
+        for (int i = 1; i < hit_count; ++i) {
+            const Hit current = hits[i];
+            int j = i;
+            while (j > 0 && current.x < hits[j - 1].x) {
+                hits[j] = hits[j - 1];
+                --j;
+            }
+            hits[j] = current;
+        }
         const Hit& left = hits[0];
         const Hit& right = hits[hit_count - 1];
         if (right.x - left.x <= 1e-6) {

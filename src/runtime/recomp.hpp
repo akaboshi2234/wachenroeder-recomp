@@ -7,6 +7,7 @@
 // `tools/recomp/blockdb.py import-fallback` consumes directly.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -120,6 +121,17 @@ public:
     // Control-flow edge accounting for the block database.
     void record_edge(CpuRole from_cpu, u32 pc, CpuRole to_cpu, u32 to_pc, EdgeKind kind);
 
+    // Self-modifying code: any storage write that overlaps a canonical
+    // physical 4 KiB page containing a registered block invalidates AOT
+    // dispatch for that page, so execution falls back to the interpreter,
+    // which fetches the live bytes. *physical_address* is honoured modulo the
+    // 32 MiB canonical physical space; *size* is the written byte count.
+    void note_code_write(u32 physical_address, u32 size);
+    // Number of distinct code pages invalidated by writes so far.
+    std::size_t invalidated_code_pages() const;
+    // Number of writes that hit a code page (diagnostic counter).
+    u64 code_page_write_count() const { return code_page_write_count_; }
+
     std::size_t block_count() const { return records_.size(); }
     std::size_t registered_count() const;
     u64 total_hits() const;
@@ -133,9 +145,21 @@ public:
     bool write_jsonl_file(const std::string& path, std::string* error = nullptr) const;
 
 private:
+    static constexpr u32 kPageShift = 12u;
+    static constexpr u32 kPageCount = 0x08000000u >> kPageShift;  // canonical 128 MiB space
+    static constexpr std::size_t kPageWords = (kPageCount + 63u) / 64u;
+
+    static bool bit_get(const std::array<u64, kPageWords>& bits, u32 page);
+    static void bit_set(std::array<u64, kPageWords>& bits, u32 page);
+    void mark_pages(std::array<u64, kPageWords>& bits, u32 address, u32 size);
+    bool block_page_dirty(u32 pc) const;
+
     std::map<BlockKey, BlockStats, BlockKeyLess> records_;
     std::map<BlockKey, BlockEntry, BlockKeyLess> aot_functions_;
     std::string active_module_;
+    std::array<u64, kPageWords> code_pages_{};        // pages with registered AOT blocks
+    std::array<u64, kPageWords> dirty_code_pages_{};  // pages written after registration
+    u64 code_page_write_count_ = 0;
 };
 
 // Process-wide registry populated by generated code at static-init time.

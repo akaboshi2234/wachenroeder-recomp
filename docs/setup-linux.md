@@ -47,10 +47,10 @@ did not compile against SDL3 3.4.22. Two minimal changes fixed it:
 
 ```bash
 ctest --test-dir build/linux-release --output-on-failure      # C++ self-tests (wach_selftest)
-python3 -m unittest discover -s tools/tests -v                # Python tooling suite (40 tests)
+python3 -m unittest discover -s tools/tests -v                # Python tooling suite (44 tests)
 ```
 
-Expected on the v0.0.1 baseline: `100% tests passed out of 1` and `Ran 40 tests ... OK`. Neither
+Expected on the v0.0.1 baseline: `100% tests passed out of 1` and `Ran 44 tests ... OK`. Neither
 suite needs game assets or a BIOS.
 
 ## 3. Cook Track 1 from your own dump (local only)
@@ -93,7 +93,55 @@ Notes:
   "WACHENRÖDER" logo, "Press Start button" prompt, gears/pipes background), so the screenshot is a
   meaningful M1 bring-up artifact.
 
-## 5. Repository hygiene check
+## 5. M2 — static recompiled blocks verified against the interpreter
+
+The whole pipeline is automated by `tools/recomp/aot_pipeline.py` (BYOA: all outputs stay in
+the gitignored `cache/aot/` and `build/aot/`):
+
+```bash
+python3 tools/recomp/aot_pipeline.py --disc cache/track1.iso --frames 380 \
+    --workdir cache/aot --aot-build-dir build/aot \
+    --screenshot-png "$HOME/.hermes/reports/wachenroeder/latest.png"
+```
+
+It performs, in order: pure-interpreter 380-frame run (`interp_trace.jsonl`,
+`interp_fallback.jsonl`); extracts `0;1` from the local disc; `discover.py` (5,206 CFG blocks,
+written to `blocks.json`/`blocks.sqlite`); `lift.py` (`generated/blocks_gen_*.cpp`);
+`cmake` configure/build with `-DWACH_GENERATED_BLOCKS_DIR=<workdir>/generated`; the AOT
+380-frame run; and `verify_trace.py --runtime aot_trace.jsonl --oracle interp_trace.jsonl`.
+Success prints:
+
+```
+Frames: runtime=380 oracle=380 compared=380  fields compared=2280
+OK: traces match
+blocks    : 5206 registered, ... 72026935 AOT hits (... 6 self-modified code page(s) invalidated)
+```
+
+Manual equivalent (if you prefer running the steps by hand):
+
+```bash
+python3 tools/disc/extract_files.py --disc cache/track1.iso --out cache/m2/extracted --name "0;1"
+python3 tools/recomp/discover.py --binary cache/m2/extracted/0 --base 0x06004000 \
+    --fallback-log logs/fallback.jsonl --module "0;1" --out cache/m2/blocks.json --db cache/m2/blocks.sqlite
+python3 tools/recomp/lift.py --binary cache/m2/extracted/0 --base 0x06004000 \
+    --blocks cache/m2/blocks.json --out-dir cache/m2/generated
+cmake -S . -B build/aot -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DWACH_GENERATED_BLOCKS_DIR="$(pwd)/cache/m2/generated"
+cmake --build build/aot
+./build/aot/wach --headless --frames 380 --disc cache/track1.iso \
+    --trace-out cache/m2/aot_trace.jsonl --fallback-log cache/m2/aot_fallback.jsonl \
+    --screenshot cache/m2/aot_frame.ppm
+python3 tools/recomp/verify_trace.py --runtime cache/m2/aot_trace.jsonl --oracle logs/runtime_trace.jsonl
+```
+
+The runtime tracks self-modifying code at 4 KiB code-page granularity (see
+`docs/re-notes.md`): the boot/title run rewrites `0x060526B6` at frame 157, 6 code pages are
+invalidated, and those pages fall back to the interpreter so AOT and interpreter traces match
+on all 380 frames / 2,280 field comparisons (`verify_trace.py` exit code 0). The AOT frame-380
+PPM is byte-identical to the interpreter one (`cmp`), and the title-screen screenshot at
+`~/.hermes/reports/wachenroeder/latest.png` is converted from it with `ffmpeg`.
+
+## 6. Repository hygiene check
 
 ```bash
 git status --short --ignored   # build/, cache/, logs/ and __pycache__/ must show as ignored (!!)

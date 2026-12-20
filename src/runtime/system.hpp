@@ -138,6 +138,10 @@ private:
         Sh2* slave_ = nullptr;
     };
 
+    // Self-modifying code: WRAM-H storage writes are forwarded to the block
+    // registry so pages holding registered AOT blocks fall back to the
+    // interpreter once modified.
+    void on_wram_h_write(u32 offset, u32 size);
     void wire_devices();
     void wire_callbacks();
     bool boot_hle(const SystemConfig& config, std::string* error);

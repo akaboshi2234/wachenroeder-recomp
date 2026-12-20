@@ -46,16 +46,77 @@ std::string json_escape(std::string_view text) {
 
 }  // namespace
 
+bool BlockRegistry::bit_get(const std::array<u64, kPageWords>& bits, u32 page) {
+    return (bits[page >> 6] & (1ull << (page & 63u))) != 0;
+}
+
+void BlockRegistry::bit_set(std::array<u64, kPageWords>& bits, u32 page) {
+    bits[page >> 6] |= (1ull << (page & 63u));
+}
+
+void BlockRegistry::mark_pages(std::array<u64, kPageWords>& bits, u32 address, u32 size) {
+    address &= 0x07FFFFFFu;
+    if (size == 0) {
+        bit_set(bits, address >> kPageShift);
+        return;
+    }
+    const u32 first = address >> kPageShift;
+    const u32 last = (address + size - 1u) >> kPageShift;
+    for (u32 page = first; page <= last && page < kPageCount; ++page) {
+        bit_set(bits, page);
+    }
+}
+
+bool BlockRegistry::block_page_dirty(u32 pc) const {
+    return bit_get(dirty_code_pages_, (pc & 0x07FFFFFFu) >> kPageShift);
+}
+
+void BlockRegistry::note_code_write(u32 physical_address, u32 size) {
+    if (size == 0) {
+        return;
+    }
+    const u32 physical = physical_address & 0x07FFFFFFu;
+    const u32 first = physical >> kPageShift;
+    const u32 last = (physical + size - 1u) >> kPageShift;
+    for (u32 page = first; page <= last && page < kPageCount; ++page) {
+        if (bit_get(code_pages_, page)) {
+            bit_set(dirty_code_pages_, page);
+            ++code_page_write_count_;
+        }
+    }
+}
+
+std::size_t BlockRegistry::invalidated_code_pages() const {
+    std::size_t count = 0;
+    for (u64 word : dirty_code_pages_) {
+        while (word != 0) {
+            word &= word - 1u;
+            ++count;
+        }
+    }
+    return count;
+}
+
 void BlockRegistry::clear() {
     records_.clear();
     aot_functions_.clear();
     active_module_.clear();
+    code_pages_.fill(0);
+    dirty_code_pages_.fill(0);
+    code_page_write_count_ = 0;
 }
 
 void BlockRegistry::register_block(CpuRole cpu, u32 pc, BlockFn fn, std::string module, u32 size,
                                    u32 max_cycles) {
     const BlockKey key{cpu, pc};
     aot_functions_[key] = BlockEntry{fn, size, max_cycles};
+    // Track every code page a registered block spans so runtime writes to it
+    // invalidate AOT dispatch (self-modifying code -> interpreter fallback).
+    if (size > 0) {
+        mark_pages(code_pages_, pc, size);
+    } else {
+        bit_set(code_pages_, (pc & 0x07FFFFFFu) >> kPageShift);
+    }
     BlockStats& stats = records_[key];
     if (stats.size == 0 && size > 0) {
         stats.size = size;
@@ -66,11 +127,17 @@ void BlockRegistry::register_block(CpuRole cpu, u32 pc, BlockFn fn, std::string 
 }
 
 BlockFn BlockRegistry::lookup(CpuRole cpu, u32 pc) const {
+    if (block_page_dirty(pc)) {
+        return nullptr;
+    }
     const auto it = aot_functions_.find(BlockKey{cpu, pc});
     return it == aot_functions_.end() ? nullptr : it->second.fn;
 }
 
 BlockRegistry::BlockEntry BlockRegistry::lookup_dispatch(CpuRole cpu, u32 pc) const {
+    if (block_page_dirty(pc)) {
+        return BlockEntry{};
+    }
     const auto it = aot_functions_.find(BlockKey{cpu, pc});
     return it == aot_functions_.end() ? BlockEntry{} : it->second;
 }

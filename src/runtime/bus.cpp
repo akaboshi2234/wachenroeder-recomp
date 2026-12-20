@@ -125,6 +125,13 @@ MmioDevice* Bus::find_device(u32 physical, u32& offset) const {
     return nullptr;
 }
 
+void Bus::notify_wram_h_write(u32 physical, u32 size) {
+    if (wram_h_write_hook_ != nullptr && physical >= addr::WRAM_H_BASE && physical <= addr::WRAM_H_END) {
+        const u32 offset = (physical - addr::WRAM_H_BASE) & (addr::WRAM_H_SIZE - 1u);
+        wram_h_write_hook_(wram_h_write_hook_context_, offset, size);
+    }
+}
+
 u8 Bus::read8(u32 address) {
     const u32 physical = addr::canonical(address);
     u32 value = 0;
@@ -186,7 +193,9 @@ u32 Bus::read32(u32 address) {
 
 void Bus::write8(u32 address, u8 value) {
     const u32 physical = addr::canonical(address);
-    if (!write_storage(physical, 1, value)) {
+    if (write_storage(physical, 1, value)) {
+        notify_wram_h_write(physical, 1);
+    } else {
         u32 offset = 0;
         if (MmioDevice* device = find_device(physical, offset)) {
             device->write(offset, value, AccessSize::Byte);
@@ -200,7 +209,9 @@ void Bus::write8(u32 address, u8 value) {
 
 void Bus::write16(u32 address, u16 value) {
     const u32 physical = addr::canonical(address);
-    if (!write_storage(physical, 2, value)) {
+    if (write_storage(physical, 2, value)) {
+        notify_wram_h_write(physical, 2);
+    } else {
         u32 offset = 0;
         if (MmioDevice* device = find_device(physical, offset)) {
             device->write(offset, value, AccessSize::Word);
@@ -214,7 +225,9 @@ void Bus::write16(u32 address, u16 value) {
 
 void Bus::write32(u32 address, u32 value) {
     const u32 physical = addr::canonical(address);
-    if (!write_storage(physical, 4, value)) {
+    if (write_storage(physical, 4, value)) {
+        notify_wram_h_write(physical, 4);
+    } else {
         u32 offset = 0;
         if (MmioDevice* device = find_device(physical, offset)) {
             device->write(offset, value, AccessSize::Long);

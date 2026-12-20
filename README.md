@@ -225,21 +225,24 @@ python tools/disc/extract_files.py --disc cache/track1.iso --out cache/extracted
 ./build/windows-release/wach --headless --frames 380 --disc cache/track1.iso \
     --fallback-log cache/fallback.jsonl
 # 2. Recover basic blocks and lower them to readable C++ (never committed):
-python tools/recomp/discover.py --binary cache/extracted/0.bin --base 0x06004000 \
+python tools/recomp/discover.py --binary cache/extracted/0 --base 0x06004000 \
     --fallback-log cache/fallback.jsonl --out cache/blocks.json
-python tools/recomp/lift.py --binary cache/extracted/0.bin --base 0x06004000 \
+python tools/recomp/lift.py --binary cache/extracted/0 --base 0x06004000 \
     --blocks cache/blocks.json --out-dir cache/gen
 # 3. Reconfigure CMake with -DWACH_GENERATED_BLOCKS_DIR=<absolute cache/gen> and rebuild wach.
-`
+#    Or run the whole discover/lift/AOT-build/verify flow with tools/recomp/aot_pipeline.py.
+```
 
 > **Verification status of v0.0.1:** the Python suite (python -m unittest discover -s tools/tests) passes
-> all 40 tests and the C++ self-tests pass (wach_selftest). Runtime + recompiler tooling build cleanly with
+> all 44 tests and the C++ self-tests pass (wach_selftest). Runtime + recompiler tooling build cleanly with
 > MSVC 19.50 (BuildTools 18) + CMake + Ninja with /W4 /permissive- /utf-8 /WX; SDL3 was not present in the
 > build environment, so only the headless NullPlatform backend was exercised. With the user's own Japanese
 > CHD cooked locally to a temporary .iso, the interpreter boot path reaches the title screen and the
 > Start-menu/prologue, and a first locally generated block set compiles and executes through the AOT
-> dispatcher (cycle-accurate differential verification is still in progress). No BIOS, disc image, extracted
-> executable, generated block source or other game asset is tracked by the repository.
+> dispatcher. On the boot/title 380-frame run, AOT and interpreter checkpoint traces match on all six
+> state-hash fields (2,280 comparisons, 0 mismatches via `tools/recomp/aot_pipeline.py` +
+> `verify_trace.py`). No BIOS, disc image, extracted executable, generated block source or other game asset
+> is tracked by the repository.
 
 ---
 

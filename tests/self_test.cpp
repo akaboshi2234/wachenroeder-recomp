@@ -527,6 +527,29 @@ void test_recomp() {
     CHECK(jsonl.find("{\"cpu\":\"master\",\"pc\":\"0x06004000\"") < jsonl.find("{\"cpu\":\"slave\",\"pc\":\"0x06004000\""));
     CHECK(!registry.write_jsonl_file("Z:/definitely/not/a/dir/fallback.jsonl", nullptr));
     CHECK_EQ(BlockRegistry().to_jsonl(), std::string(""));
+
+    // Self-modifying code invalidation: writes into a page containing a
+    // registered block force interpreter fallback for that page only.
+    BlockRegistry smc;
+    smc.register_block(CpuRole::Master, 0x06004000u, &probe_master_block, "0;1", 4u, 1u);
+    smc.register_block(CpuRole::Master, 0x06008000u, &probe_master_block, "0;1", 4u, 1u);
+    CHECK(smc.lookup_dispatch(CpuRole::Master, 0x06004000u).fn == &probe_master_block);
+    CHECK_EQ(smc.invalidated_code_pages(), std::size_t(0));
+    smc.note_code_write(0x0600C000u, 4u);  // page without code blocks
+    CHECK_EQ(smc.invalidated_code_pages(), std::size_t(0));
+    CHECK_EQ(smc.code_page_write_count(), std::uint64_t(0));
+    smc.note_code_write(0x06004FFEu, 4u);  // straddles into 0x06005 but only 0x06004 holds code
+    CHECK_EQ(smc.invalidated_code_pages(), std::size_t(1));
+    CHECK_EQ(smc.code_page_write_count(), std::uint64_t(1));
+    CHECK(smc.lookup(CpuRole::Master, 0x06004000u) == nullptr);
+    CHECK(smc.lookup_dispatch(CpuRole::Master, 0x06004000u).fn == nullptr);
+    CHECK(smc.lookup_dispatch(CpuRole::Master, 0x06008000u).fn == &probe_master_block);
+    smc.note_code_write(0x26008000u, 2u);  // cache-through alias invalidates the same page
+    CHECK_EQ(smc.invalidated_code_pages(), std::size_t(2));
+    CHECK(smc.lookup_dispatch(CpuRole::Master, 0x06008000u).fn == nullptr);
+    smc.clear();
+    CHECK_EQ(smc.invalidated_code_pages(), std::size_t(0));
+    CHECK_EQ(smc.code_page_write_count(), std::uint64_t(0));
 }
 
 void test_bus_system() {
@@ -554,6 +577,20 @@ void test_bus_system() {
     bus.write32(addr::WRAM_H_END - 3u, 0xCAFEBABEu);
     CHECK_EQ(bus.read32(addr::WRAM_H_BASE + 0x000FFFFCu), 0xCAFEBABEu);
     CHECK_EQ(bus.read32(addr::WRAM_H_END - 3u), 0xCAFEBABEu);
+    // Self-modifying code hook: a WRAM-H write into a page with a registered
+    // block invalidates that block so dispatch falls back to the interpreter.
+    {
+        BlockRegistry smc_registry;
+        smc_registry.register_block(CpuRole::Master, 0x06004300u, &probe_master_block, "0;1", 4u, 1u);
+        system.set_block_registry(&smc_registry);
+        CHECK(system.blocks().lookup_dispatch(CpuRole::Master, 0x06004300u).fn == &probe_master_block);
+        bus.write32(0x26004300u, 0x12345678u);  // cache-through alias still hits WRAM-H
+        CHECK_EQ(smc_registry.invalidated_code_pages(), std::size_t(1));
+        CHECK_EQ(smc_registry.code_page_write_count(), std::uint64_t(1));
+        CHECK(system.blocks().lookup_dispatch(CpuRole::Master, 0x06004300u).fn == nullptr);
+        CHECK_EQ(bus.read32(0x06004300u), 0x12345678u);
+        system.set_block_registry(nullptr);
+    }
     // CRAM mirror in 0x05F00000-0x05F7FFFF (4 KiB backing).
     bus.write16(addr::VDP2_CRAM_BASE + 0x10u, 0x7FFF);
     CHECK_EQ(bus.read16(addr::VDP2_CRAM_BASE + 0x1010u), u16(0x7FFF));

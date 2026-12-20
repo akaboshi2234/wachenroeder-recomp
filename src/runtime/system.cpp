@@ -29,7 +29,14 @@ System::System()
     wire_devices();
 }
 
+void System::on_wram_h_write(u32 offset, u32 size) {
+    blocks_->note_code_write(addr::WRAM_H_BASE + offset, size);
+}
+
 void System::wire_devices() {
+    bus_.set_wram_h_write_hook(
+        [](void* context, u32 offset, u32 size) { static_cast<System*>(context)->on_wram_h_write(offset, size); },
+        this);
     bus_.attach(addr::BIOS_BASE, addr::BIOS_SIZE, &bios_);
     bus_.attach(addr::SMPC_BASE, addr::SMPC_WINDOW_SIZE, &smpc_);
     bus_.attach(addr::BACKUP_BASE, addr::BACKUP_SIZE, &backup_);

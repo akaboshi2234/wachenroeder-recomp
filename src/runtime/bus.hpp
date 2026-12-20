@@ -73,6 +73,16 @@ public:
         access_hook_context_ = context;
     }
 
+    // Optional storage-write observer: invoked after any write that lands in
+    // WRAM-H storage, with the offset into the 1 MiB backing store and the
+    // written byte count. Used by the recompiled-code path to detect
+    // self-modifying code and invalidate stale AOT blocks.
+    using WramHWriteHook = void (*)(void* context, u32 offset, u32 size);
+    void set_wram_h_write_hook(WramHWriteHook hook, void* context = nullptr) {
+        wram_h_write_hook_ = hook;
+        wram_h_write_hook_context_ = context;
+    }
+
 private:
     struct StorageWindow {
         u32 base;
@@ -107,6 +117,10 @@ private:
     u32 last_unmapped_ = 0;
     AccessHook access_hook_ = nullptr;
     void* access_hook_context_ = nullptr;
+    WramHWriteHook wram_h_write_hook_ = nullptr;
+    void* wram_h_write_hook_context_ = nullptr;
+
+    void notify_wram_h_write(u32 physical, u32 size);
 };
 
 }  // namespace wach

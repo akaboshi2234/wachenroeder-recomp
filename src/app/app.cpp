@@ -705,8 +705,10 @@ int run(int argc, char** argv) {
                << (system.bios().loaded() ? "Saturn IPL header recognised" : "header not recognised") << ")\n";
     }
     if (system.booted()) {
-        report << "engine      : interpreter fallback only (AOT blocks not lifted yet); VDP1/VDP2 output and\n"
-                  "              CD block commands are TODO: the boot bring-up does not display game video yet\n";
+        report << "engine      : "
+               << (blocks.registered_count() > 0 ? "static recompiler (AOT blocks) + interpreter fallback"
+                                                 : "interpreter fallback only (no AOT blocks linked)")
+               << "\n";
         report << "master sh2  : PC=" << std::hex << system.master().state().pc << std::dec
                << " instructions=" << system.master().instructions_executed()
                << " illegal=" << system.master().illegal_instructions() << '\n';
@@ -740,7 +742,11 @@ int run(int argc, char** argv) {
     }
     report << "blocks      : " << blocks.registered_count() << " registered, " << blocks.total_hits()
            << " executed, " << blocks.total_fallback_hits() << " fallback hits, " << blocks.total_aot_hits()
-           << " AOT hits (" << blocks.block_count() << " block(s) seen)\n";
+           << " AOT hits (" << blocks.block_count() << " block(s) seen";
+    if (blocks.invalidated_code_pages() > 0) {
+        report << ", " << blocks.invalidated_code_pages() << " self-modified code page(s) invalidated";
+    }
+    report << ")\n";
     if (fallback_written) {
         report << "fallback log: " << fallback_path << " (" << fallback_records << " record(s))\n";
     } else if (fallback_log_explicit) {

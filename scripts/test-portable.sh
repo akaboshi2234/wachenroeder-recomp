@@ -1,10 +1,10 @@
 #!/bin/sh
 # Smoke-test a staged Linux portable BYOA package in a disposable data directory.
-# Usage: scripts/test-portable.sh <install-dir> <disc.cue|.chd|.bin|.iso> [work-dir] [screenshot.png]
+# Usage: scripts/test-portable.sh <install-dir> <disc.cue|.chd|.bin|.iso> [work-dir] [game.png] [launcher.png]
 set -eu
 
-if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
-    echo "Usage: $0 install-dir disc [work-dir] [screenshot.png]" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 5 ]; then
+    echo "Usage: $0 install-dir disc [work-dir] [game.png] [launcher.png]" >&2
     exit 2
 fi
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -19,6 +19,7 @@ else
     trap 'rm -rf -- "$work"' EXIT HUP INT TERM
 fi
 screenshot_png=${4:-}
+launcher_png=${5:-}
 data="$work/data"
 exe="$install/WachRecomp"
 [ -x "$exe" ] || { echo "Missing executable: $exe" >&2; exit 1; }
@@ -93,7 +94,31 @@ grep -q 'engine      : static recompiler (AOT blocks) + interpreter fallback' "$
 grep -Eq 'blocks      : [1-9][0-9]* registered, [0-9]+ executed, [0-9]+ fallback hits, [1-9][0-9]* AOT hits' "$work/play.log"
 [ -s "$work/aot_play.ppm" ] || { echo "Missing screenshot PPM" >&2; exit 1; }
 
-echo "== Comparing AOT trace against the interpreter baseline =="
+echo "== Launcher artwork extracted from the disc"
+for art in launcher/art/title.ppm launcher/art/prologue.ppm launcher/art/scene.ppm; do
+    [ -s "$data/$art" ] || { echo "Missing launcher artwork: $data/$art" >&2; exit 1; }
+done
+grep -q '"launcher_art"' "$data/disc.json" || { echo "disc.json lacks launcher_art" >&2; exit 1; }
+
+echo "== Launcher screenshot (headless)"
+if SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/launcher.png" \
+    --data "$data" --launcher-page home --headless >"$work/launcher.log" 2>&1; then
+    [ -s "$work/launcher.png" ] || { echo "Missing launcher screenshot PNG" >&2; exit 1; }
+    if [ -n "$launcher_png" ]; then
+        mkdir -p -- "$(dirname -- "$launcher_png")"
+        cp -- "$work/launcher.png" "$launcher_png"
+        echo "launcher screenshot: $launcher_png"
+    fi
+else
+    if grep -q "requires SDL3" "$work/launcher.log"; then
+        echo "launcher UI not built in this package (SDL3 absent); skipping launcher screenshot"
+    else
+        cat "$work/launcher.log" >&2
+        exit 1
+    fi
+fi
+
+echo "== Comparing AOT trace against the interpreter baseline"
 if [ -f "$repo/tools/recomp/verify_trace.py" ]; then
     python3 "$repo/tools/recomp/verify_trace.py" --runtime "$work/aot_trace.jsonl" \
         --oracle "$data/work/baseline_trace.jsonl" --json "$work/verify.json"

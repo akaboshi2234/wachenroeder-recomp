@@ -48,6 +48,9 @@ code is later adapted from a GPL project, the project must adopt a compatible li
 ## Tools and libraries
 
 - SDL3 (zlib license) — optional windowing/input/audio/GPU backend.
+- Dear ImGui 1.92.5 (MIT license, `third_party/imgui/LICENSE.txt`) with its SDL3 +
+  SDL_Renderer3 backends — renders the graphical launcher (`src/app/launcher_ui.cpp`).
+  Only built when SDL3 is found.
 - Python standard library only for tooling (`lzma`, `zlib`, `hashlib`, `struct`, `json`, `unicodedata`, …).
 - Optional: `ffmpeg` (LGPL/GPL depending on build) or `imageio-ffmpeg` wheel solely to decode FLAC sub-hunks
   of CHD CD images in Python tooling.

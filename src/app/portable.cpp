@@ -27,6 +27,9 @@
 #include "runtime/system.hpp"
 #include "runtime/verify.hpp"
 
+#include "app/launcher_core.hpp"
+#include "app/module.hpp"
+
 #ifndef WACH_VERSION
 #define WACH_VERSION "0.0.0-dev"
 #endif
@@ -38,6 +41,28 @@ namespace {
 constexpr u32 kBaselineFrames = 380;   // boot + title, same as tools/recomp/aot_pipeline.py
 constexpr u32 kBaseAddress = 0x06004000u;
 constexpr u32 kChunkSize = 400;
+// Launcher artwork frames captured from the user's own disc after compiling:
+// the title screen comes free from the 380-frame baseline; the prologue
+// artwork (character portraits) and a gameplay scene need pad input and the
+// compiled module, so they are captured once from one 4,050-frame run.
+constexpr u32 kPrologueArtFrame = 800;
+constexpr u32 kSceneArtFrame = 4050;
+
+// Writes an ARGB8888 framebuffer as a binary PPM (P6) for launcher artwork.
+bool save_frame_ppm(const video::FrameBuffer& fb, const std::string& path, std::string* error) {
+    if (fb.empty()) {
+        if (error != nullptr) *error = "empty framebuffer";
+        return false;
+    }
+    std::vector<u8> rgb(fb.pixels.size() * 3);
+    for (std::size_t i = 0; i < fb.pixels.size(); ++i) {
+        const u32 pixel = fb.pixels[i];
+        rgb[i * 3 + 0] = static_cast<u8>((pixel >> 16) & 0xFFu);
+        rgb[i * 3 + 1] = static_cast<u8>((pixel >> 8) & 0xFFu);
+        rgb[i * 3 + 2] = static_cast<u8>(pixel & 0xFFu);
+    }
+    return launcher::write_ppm(path, static_cast<int>(fb.width), static_cast<int>(fb.height), rgb, error);
+}
 
 std::string join_path(const std::string& base, const std::string& rel) { return fs::resolve_path(base, rel); }
 
@@ -365,7 +390,9 @@ bool extract_boot_file(const std::string& track1_iso, const std::string& data_di
 }
 
 bool run_baseline(const std::string& track1_iso, const std::string& data_dir, const std::string& work_dir,
-                  std::vector<recomp::Seed>& seeds, u32& blocks_seen, std::string* error) {
+                  std::vector<recomp::Seed>& seeds, u32& blocks_seen, const std::string& art_dir,
+                  std::vector<std::string>& art_written, const std::function<void(double)>& on_progress,
+                  std::string* error) {
     const std::string trace_path = join_path(work_dir, "baseline_trace.jsonl");
     const std::string fallback_path = join_path(work_dir, "fallback.jsonl");
     std::ofstream trace_file(fs::path_from_utf8(trace_path), std::ios::binary | std::ios::trunc);
@@ -397,6 +424,17 @@ bool run_baseline(const std::string& track1_iso, const std::string& data_dir, co
             std::printf("  baseline frame %u/%u\n", static_cast<unsigned>(frame + 1),
                         static_cast<unsigned>(kBaselineFrames));
             std::fflush(stdout);
+        }
+        if (on_progress) on_progress(static_cast<double>(frame + 1) / static_cast<double>(kBaselineFrames));
+    }
+    // The 380-frame baseline ends on the title screen: keep it as launcher art.
+    if (!art_dir.empty()) {
+        std::string art_error;
+        const std::string title_path = join_path(art_dir, "title.ppm");
+        if (save_frame_ppm(system.framebuffer(), title_path, &art_error)) {
+            art_written.push_back("title.ppm");
+        } else {
+            std::printf("  warning: launcher title art skipped: %s\n", art_error.c_str());
         }
     }
     trace_file.flush();
@@ -604,6 +642,77 @@ bool compile_module(const std::string& data_dir, const std::string& exe_dir, con
     return true;
 }
 
+// Captures the prologue artwork (character portraits) and a gameplay scene
+// from the user's own disc into the launcher art directory. Runs the freshly
+// compiled block module with the same scripted pad replay used by
+// tools/m3_replay.py (title->prologue). Any failure is reported as a warning
+// by the caller and never blocks playing.
+bool capture_scene_art(const std::string& track1_iso, const std::string& module_path, const std::string& art_dir,
+                       std::vector<std::string>& art_written, const std::function<void(double)>& on_progress,
+                       std::string* error) {
+    std::string module_error;
+    if (!fs::is_regular_file(module_path)) {
+        if (error != nullptr) *error = "compiled block module is missing: " + module_path;
+        return false;
+    }
+    generated_blocks().clear();
+    if (!::wach::app::load_blocks_module(module_path, &module_error)) {
+        if (error != nullptr) *error = "cannot load the compiled block module for artwork capture: " + module_error;
+        return false;
+    }
+    struct Press {
+        u32 first;
+        u32 last;
+        u32 mask;
+    };
+    std::vector<Press> presses;
+    for (u32 i = 460; i <= kSceneArtFrame; i += 20) {
+        presses.push_back(Press{i, i + 9, (i % 40 == 0) ? 64u : 128u});
+    }
+    SystemConfig config;
+    config.disc_path = track1_iso;
+    config.use_hle_bios = true;
+    config.fallback_logging = false;
+    config.video_width = 704;
+    config.video_height = 480;
+    config.audio_sample_rate = 44100;
+    config.audio_channels = 2;
+    System system;
+    std::string reset_error;
+    if (!system.reset(config, &reset_error)) {
+        if (error != nullptr) *error = "artwork capture run failed to boot: " + reset_error;
+        return false;
+    }
+    std::string capture_error;
+    for (u32 frame = 0; frame < kSceneArtFrame; ++frame) {
+        u32 buttons = 0;
+        for (const Press& press : presses) {
+            if (frame >= press.first - 1 && frame < press.last) buttons |= press.mask;
+        }
+        system.smpc().set_pad1(static_cast<u16>(buttons));
+        system.run_frame();
+        const u32 number = frame + 1;
+        const char* filename = nullptr;
+        if (number == kPrologueArtFrame) filename = "prologue.ppm";
+        else if (number == kSceneArtFrame) filename = "scene.ppm";
+        if (filename != nullptr) {
+            std::string write_error;
+            const std::string path = join_path(art_dir, filename);
+            if (save_frame_ppm(system.framebuffer(), path, &write_error)) {
+                art_written.push_back(filename);
+            } else {
+                capture_error = std::string(filename) + ": " + write_error;
+            }
+        }
+        if (on_progress && (frame % 50 == 49 || number == kSceneArtFrame)) {
+            on_progress(static_cast<double>(number) / static_cast<double>(kSceneArtFrame));
+        }
+    }
+    system.shutdown();
+    if (!capture_error.empty() && error != nullptr) *error = capture_error;
+    return capture_error.empty();
+}
+
 }  // namespace
 
 std::string default_data_dir() {
@@ -658,78 +767,109 @@ bool is_complete(const std::string& data_dir) {
     return fs::is_regular_file(join_path(data_dir, "complete"));
 }
 
-int prepare(const std::string& disc, const std::string& cli_data_dir, bool force) {
+int prepare(const std::string& disc, const std::string& cli_data_dir, bool force, const PrepareCallbacks* callbacks) {
     const std::string data_dir = resolve_data_dir(cli_data_dir);
     const std::string module_path = join_path(data_dir, module_filename());
     const std::string iso_path = join_path(data_dir, "track1.iso");
     std::string error;
+    double last_reported = -1.0;
+    auto report = [&](double fraction, const std::string& label) {
+        if (fraction < 1.0 && fraction - last_reported < 0.03 - 1e-9) {
+            if (callbacks != nullptr && callbacks->progress) callbacks->progress(fraction, label);
+            return;
+        }
+        last_reported = fraction;
+        char number[32];
+        if (fraction >= 1.0) {
+            std::snprintf(number, sizeof(number), "1");
+        } else {
+            std::snprintf(number, sizeof(number), "%.2f", fraction);
+        }
+        std::printf("progress %s %s\n", number, label.c_str());
+        std::fflush(stdout);
+        if (callbacks != nullptr && callbacks->progress) callbacks->progress(fraction, label);
+    };
+    auto emit_log = [&](const std::string& line) {
+        std::printf("%s\n", line.c_str());
+        std::fflush(stdout);
+        if (callbacks != nullptr && callbacks->log) callbacks->log(line);
+    };
+    auto emit_error = [&](const std::string& message) {
+        std::fprintf(stderr, "error: %s\n", message.c_str());
+        if (callbacks != nullptr && callbacks->log) callbacks->log("error: " + message);
+    };
     if (!fs::ensure_directory(data_dir, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
     if (!force && is_complete(data_dir) && fs::is_regular_file(iso_path) && fs::is_regular_file(module_path)) {
-        std::printf("progress 1 Ready\n");
-        std::printf("cached setup reused: %s\n", data_dir.c_str());
-        std::fflush(stdout);
+        report(1.0, "Ready");
+        emit_log("cached setup reused: " + data_dir);
         return 0;
     }
 
     const std::string work_dir = join_path(data_dir, "work");
     const std::string generated_dir = join_path(data_dir, "generated");
     const std::string extracted_dir = join_path(data_dir, "extracted");
+    const std::string art_dir = launcher::art_directory(data_dir);
     const std::string exe_dir = fs::executable_directory();
     if (!fs::ensure_directory(work_dir, &error) || !fs::ensure_directory(generated_dir, &error) ||
-        !fs::ensure_directory(extracted_dir, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        !fs::ensure_directory(extracted_dir, &error) || !fs::ensure_directory(art_dir, &error)) {
+        emit_error(error);
         return 2;
     }
     std::error_code ec;
     std::filesystem::remove(fs::path_from_utf8(join_path(data_dir, "complete")), ec);
 
-    std::printf("progress 0 Validating disc\n");
-    std::fflush(stdout);
+    report(0.03, "Validating disc");
     DiscInfo info;
     bool wrong_input = false;
     if (!cook_track1(disc, data_dir, work_dir, info, &error, &wrong_input)) {
         if (wrong_input) {
             std::printf("wrong-input game %s: %s\n", disc.c_str(), error.c_str());
             std::fflush(stdout);
+            if (callbacks != nullptr && callbacks->log) {
+                callbacks->log(std::string("wrong-input game ") + disc + ": " + error);
+            }
         } else {
-            std::fprintf(stderr, "error: %s\n", error.c_str());
+            emit_error(error);
         }
         return 2;
     }
-    std::printf("  validated %s %s \"%s\" (%u data sectors)\n", info.hardware_id.c_str(), info.product.c_str(),
-                info.title.c_str(), static_cast<unsigned>(info.sectors));
-    std::fflush(stdout);
+    {
+        char line[512];
+        std::snprintf(line, sizeof(line), "  validated %s %s \"%s\" (%u data sectors)", info.hardware_id.c_str(),
+                      info.product.c_str(), info.title.c_str(), static_cast<unsigned>(info.sectors));
+        emit_log(line);
+    }
 
-    std::printf("progress 0 Cooking Track 1\n");
-    std::fflush(stdout);
-    std::printf("  cooked %s\n", iso_path.c_str());
-    std::fflush(stdout);
+    report(0.12, "Cooking Track 1");
+    emit_log("  cooked " + iso_path);
 
-    std::printf("progress 0 Extracting 0;1\n");
-    std::fflush(stdout);
+    report(0.20, "Extracting 0;1");
     if (!extract_boot_file(iso_path, data_dir, info.boot_size, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
-    std::printf("  extracted 0;1 (%u bytes)\n", static_cast<unsigned>(info.boot_size));
-    std::fflush(stdout);
+    emit_log("  extracted 0;1 (" + std::to_string(static_cast<unsigned>(info.boot_size)) + " bytes)");
 
-    std::printf("progress 0 Discovering blocks (interpreter baseline)\n");
-    std::fflush(stdout);
+    report(0.24, "Discovering blocks (interpreter baseline)");
     std::vector<recomp::Seed> seeds;
     u32 blocks_seen = 0;
-    if (!run_baseline(iso_path, data_dir, work_dir, seeds, blocks_seen, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+    std::vector<std::string> art_written;
+    if (!run_baseline(iso_path, data_dir, work_dir, seeds, blocks_seen, art_dir, art_written,
+                      [&](double fraction) {
+                          report(0.24 + fraction * 0.14, "Discovering blocks (interpreter baseline)");
+                      },
+                      &error)) {
+        emit_error(error);
         return 2;
     }
 
     const std::string module_image_path = join_path(extracted_dir, "0");
     std::vector<u8> image;
     if (!fs::read_binary_file(module_image_path, image, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
     const std::vector<recomp::LiftBlock> blocks = recomp::discover_blocks(image, kBaseAddress, seeds, 128, &error);
@@ -741,35 +881,57 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
             liftable_bytes += block.size;
         }
     }
-    std::printf("  discovered %zu block(s) from %u executed block(s) (%zu liftable, %llu bytes)\n", blocks.size(),
-                static_cast<unsigned>(blocks_seen), liftable, static_cast<unsigned long long>(liftable_bytes));
-    std::fflush(stdout);
+    {
+        char line[256];
+        std::snprintf(line, sizeof(line), "  discovered %zu block(s) from %u executed block(s) (%zu liftable, %llu bytes)",
+                      blocks.size(), static_cast<unsigned>(blocks_seen), liftable,
+                      static_cast<unsigned long long>(liftable_bytes));
+        emit_log(line);
+    }
     const std::string blocks_json = join_path(work_dir, "blocks.json");
     if (!recomp::write_blocks_json(blocks, kBaseAddress, image.size(), blocks_json, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
 
-    std::printf("progress 0 Lifting recompiled blocks\n");
-    std::fflush(stdout);
+    report(0.42, "Lifting recompiled blocks");
     int generated_files = 0;
     if (!recomp::lift_blocks_to_dir(image, kBaseAddress, blocks, kChunkSize, generated_dir, &generated_files, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
-    std::printf("  lifted %zu block(s) into %d generated source file(s)\n", liftable, generated_files);
-    std::fflush(stdout);
+    {
+        char line[256];
+        std::snprintf(line, sizeof(line), "  lifted %zu block(s) into %d generated source file(s)", liftable,
+                      generated_files);
+        emit_log(line);
+    }
 
-    std::printf("progress 0 Compiling recompiled blocks\n");
-    std::fflush(stdout);
+    report(0.56, "Compiling recompiled blocks");
     const std::string include_dir = find_include_dir(exe_dir);
     std::string compiler_label;
     if (!compile_module(data_dir, exe_dir, include_dir, generated_dir, work_dir, module_path, compiler_label, &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
-    std::printf("  module: %s\n", module_path.c_str());
-    std::fflush(stdout);
+    emit_log("  module: " + module_path);
+
+    // Post-recompile artwork extraction from the user's own disc. This only
+    // feeds the launcher; a failure is a warning and never blocks playing.
+    report(0.68, "Extracting disc artwork");
+    std::string art_warning;
+    const bool scene_ok = capture_scene_art(
+        iso_path, module_path, art_dir, art_written,
+        [&](double fraction) { report(0.68 + fraction * 0.27, "Extracting disc artwork"); }, &art_warning);
+    if (!scene_ok) emit_log("  warning: launcher artwork extraction incomplete: " + art_warning);
+    if (!art_written.empty()) {
+        std::string names;
+        for (const std::string& name : art_written) {
+            if (!names.empty()) names += ", ";
+            names += name;
+        }
+        emit_log("  launcher art: " + names);
+    }
 
     // Metadata stays in the private data directory (never shipped).
     std::ostringstream meta;
@@ -786,10 +948,17 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
     meta << "  \"blocks_lifted\": " << liftable << ",\n";
     meta << "  \"generated_files\": " << generated_files << ",\n";
     meta << "  \"compiler\": \"" << json_escape(compiler_label) << "\",\n";
-    meta << "  \"module\": \"" << json_escape(module_filename()) << "\"\n";
+    meta << "  \"module\": \"" << json_escape(module_filename()) << "\",\n";
+    meta << "  \"launcher_art\": [";
+    for (std::size_t i = 0; i < art_written.size(); ++i) {
+        if (i != 0) meta << ", ";
+        meta << "\"" << json_escape(art_written[i]) << "\"";
+    }
+    meta << "],\n";
+    meta << "  \"launcher_art_dir\": \"launcher/art\"\n";
     meta << "}\n";
     if (!write_atomic(join_path(data_dir, "disc.json"), meta.str(), &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
 
@@ -801,11 +970,10 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
     marker << "blocks " << liftable << "\n";
     marker << "module " << module_filename() << "\n";
     if (!write_atomic(join_path(data_dir, "complete"), marker.str(), &error)) {
-        std::fprintf(stderr, "error: %s\n", error.c_str());
+        emit_error(error);
         return 2;
     }
-    std::printf("progress 1 Ready\n");
-    std::fflush(stdout);
+    report(1.0, "Ready");
     return 0;
 }
 

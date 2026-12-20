@@ -134,7 +134,7 @@ wachenroeder-recomp/
 │   └── blocks/.gitkeep                    generated block DBs live here (gitignored)
 ├── src/
 │   ├── main.cpp                           CLI entry point
-│   ├── app/                               config loading (toml_lite), app lifecycle, portable BYOA pipeline + module loader
+│   ├── app/                               config loading (toml_lite), app lifecycle, portable BYOA pipeline + module loader, graphical launcher (launcher_core/launcher_ui)
 │   ├── runtime/                           Saturn machine: bus, SH-2, SCU, SMPC, CD, VDP1/2, SCSP, 68k, ...
 │   ├── recomp/                            recompiler docs, in-process sh2_lift (portable) + generated code directory
 │   ├── video/                             FrameBuffer, VideoSink, software renderer
@@ -143,6 +143,7 @@ wachenroeder-recomp/
 │   ├── platform/                          Platform interface, SDL3 backend, null backend, fs
 │   └── game/                              Wachenröder profile + opt-in patch hooks
 ├── scripts/                               package-portable.py, test-portable.sh (Linux/Windows portable BYOA)
+├── third_party/imgui/                     Dear ImGui 1.92.5 (MIT) for the graphical launcher; built only with SDL3
 ├── tools/
 │   ├── wachlib/                           shared Python library (cue, iso9660, chd v5, ip.bin, diff, strings)
 │   ├── disc/                              inspect_disc.py, extract_files.py, compare_discs.py
@@ -253,10 +254,14 @@ First run (`WachRecomp --prepare --disc <your CHD/CUE/BIN/ISO> --data <dir>`) va
 `track1.iso`, extracts `0;1`, runs the 380-frame interpreter baseline in-process to discover
 executed blocks, lifts them to C++ (built-in C++ port of `tools/recomp` — no Python needed, byte
 identical to `lift.py`), compiles them into `libwachblocks.so` (Linux) or `wachblocks.dll`
-(Windows) with the system compiler or a bundled Zig at `tools/zig/zig`, and writes the `complete`
-marker. `WachRecomp --play --data <dir>` loads the module and cooked image; cached `--prepare`
+(Windows) with the system compiler or a bundled Zig at `tools/zig/zig`, and writes the `complete` marker. `WachRecomp --play --data <dir>` loads the module and cooked image; cached `--prepare`
 runs print `progress 1 Ready` without touching the marker. CHD inputs are converted with
-`chdman` (`WACH_CHDMAN`/`PATH`); CUE/BIN/ISO inputs need no external tools. The packaging script
+`chdman` (`WACH_CHDMAN`/`PATH`); CUE/BIN/ISO inputs need no external tools. `--prepare` also captures the
+title screen, prologue portraits and a gameplay scene from your own disc into `<data>/launcher/art/` as
+launcher artwork (a warning-only step; the PPMs never leave your private data directory). Launching
+`WachRecomp` with no arguments opens the graphical launcher in the London-inspired Wachenröder palette
+(left panel with brand/clock and disc art, gold frame, side menu buttons, keyboard/gamepad navigation,
+pt-BR default) wrapping the same prepare/play flow — see [`docs/LAUNCHER.md`](docs/LAUNCHER.md). The packaging script
 refuses game-derived/generated files, and the Windows portable build and package are built in the
 CI matrix. Details for players and packagers: [`docs/PORTABLE.md`](docs/PORTABLE.md).
 

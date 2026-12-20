@@ -15,9 +15,18 @@
 //      or WACH_DATA.
 #pragma once
 
+#include <functional>
 #include <string>
 
 namespace wach::app::portable {
+
+// Optional progress/log sinks for the graphical launcher (CLI runs pass null).
+// progress: fraction in [0, 1] and a short phase label.
+// log: every human-readable output line, including diagnostics on failure.
+struct PrepareCallbacks {
+    std::function<void(double, const std::string&)> progress;
+    std::function<void(const std::string&)> log;
+};
 
 // recompdata beside the executable if that directory exists, otherwise the
 // per-user data directory for this platform. CLI/env overrides are applied by
@@ -32,8 +41,12 @@ bool is_complete(const std::string& data_dir);
 
 // Full first-run setup. Prints `progress ...` lines and `progress 1 Ready` on
 // success (cached runs reuse the existing marker). Exit codes match the main
-// program: 0 ok, 2 invalid input/setup error.
-int prepare(const std::string& disc, const std::string& cli_data_dir, bool force);
+// program: 0 ok, 2 invalid input/setup error. After the blocks compile, the
+// title/prologue/scene frames of the user's own disc are captured into
+// <data>/launcher/art/ for the graphical launcher; art extraction failures are
+// warnings and never abort a working setup.
+int prepare(const std::string& disc, const std::string& cli_data_dir, bool force,
+            const PrepareCallbacks* callbacks = nullptr);
 
 // Returns true when *data_dir* has a completed setup and fills the cooked
 // image and module paths. On failure fills *error with a user-facing hint.

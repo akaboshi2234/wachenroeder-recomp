@@ -17,6 +17,10 @@
 #include "app/module.hpp"
 #include "app/portable.hpp"
 #include "app/toml_lite.hpp"
+#ifdef WACH_HAVE_SDL3
+#include "app/launcher.hpp"
+#include "app/launcher_core.hpp"
+#endif
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
 #include "i18n/locale.hpp"
@@ -51,6 +55,8 @@ struct Options {
     bool prepare = false;
     bool play = false;
     bool force = false;
+    bool launcher = false;
+    bool fullscreen = false;
     std::optional<std::string> data;
     std::optional<std::string> module;
     std::optional<std::string> disc;
@@ -59,6 +65,9 @@ struct Options {
     std::optional<std::string> fallback_log;
     std::optional<std::string> trace_out;
     std::optional<std::string> screenshot;
+    std::optional<std::string> launcher_screenshot;
+    std::optional<std::string> launcher_page;
+    std::optional<std::string> launcher_press;
 };
 
 void print_usage(std::ostream& out) {
@@ -89,6 +98,16 @@ void print_usage(std::ostream& out) {
            "  --data DIR           Portable data directory (default: recompdata beside the\n"
            "                       executable if present, else the per-user data directory)\n"
            "  --force              With --prepare: rebuild even when the complete marker exists\n"
+           "  --launcher           Open the graphical launcher (SDL3 builds; wraps prepare/play)\n"
+           "  --launcher-screenshot PATH\n"
+           "                       Render the launcher, save a PNG to PATH and exit (diagnostics)\n"
+           "  --launcher-page NAME Open the launcher on a page: home, prepare, settings, controls,\n"
+           "                       language, chapters, saves\n"
+           "  --launcher-press LIST\n"
+           "                       Scripted launcher input for diagnostics, e.g. down,down,return or\n"
+           "                       pad:down,pad:a (keyboard tokens: up down left right return escape\n"
+           "                       backspace space wait[:N])\n"
+           "  --fullscreen         Start the game fullscreen (same as [video].fullscreen = true)\n"
            "  --print-config       Print the effective configuration and exit\n"
            "  --help, -h           Show this help and exit\n"
            "  --version            Show version and exit\n"
@@ -169,6 +188,32 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
         } else if (name == "--force") {
             if (!reject_inline()) return false;
             options.force = true;
+        } else if (name == "--launcher") {
+            if (!reject_inline()) return false;
+            options.launcher = true;
+        } else if (name == "--fullscreen") {
+            if (!reject_inline()) return false;
+            options.fullscreen = true;
+        } else if (name == "--launcher-screenshot") {
+            std::string value;
+            if (!take_value(value)) return false;
+            if (value.empty()) {
+                error = "option --launcher-screenshot requires a non-empty path";
+                return false;
+            }
+            options.launcher_screenshot = value;
+        } else if (name == "--launcher-page") {
+            std::string value;
+            if (!take_value(value)) return false;
+            if (value.empty()) {
+                error = "option --launcher-page requires a page name";
+                return false;
+            }
+            options.launcher_page = value;
+        } else if (name == "--launcher-press") {
+            std::string value;
+            if (!take_value(value)) return false;
+            options.launcher_press = value;
         } else if (name == "--data") {
             std::string value;
             if (!take_value(value)) return false;
@@ -464,7 +509,7 @@ int run(int argc, char** argv) {
     }
 
     // -------------------------------------------------------------------
-    // Portable BYOA flow (--prepare / --play).
+    // Portable BYOA flow (--prepare / --play / graphical launcher).
     // -------------------------------------------------------------------
     const std::string data_dir = portable::resolve_data_dir(options.data.value_or(""));
     if (options.prepare) {
@@ -473,12 +518,40 @@ int run(int argc, char** argv) {
         }
         return portable::prepare(*options.disc, options.data.value_or(""), options.force);
     }
+    const bool explicit_launcher = options.launcher || options.launcher_screenshot.has_value() ||
+                                   options.launcher_page.has_value();
+#ifdef WACH_HAVE_SDL3
+    bool default_launcher = false;
 #ifdef WACH_PORTABLE
-    // Double-click launch: prepared data present and no local config.toml.
+    // Double-click launch: no arguments at all opens the graphical launcher,
+    // which shows the prepare page when the data directory is not ready yet.
+    default_launcher = !explicit_launcher && !options.play && !options.disc.has_value() && !options.config_explicit &&
+                       !options.headless && !options.print_config && argc == 1;
+#endif
+    if (explicit_launcher || default_launcher) {
+        launcher::LauncherOptions launcher_options;
+        launcher_options.data_dir = data_dir;
+        launcher_options.screenshot_path = options.launcher_screenshot.value_or("");
+        launcher_options.page = options.launcher_page.value_or("");
+        launcher_options.press = options.launcher_press.value_or("");
+        launcher_options.disc_path = options.disc.value_or("");
+        launcher_options.headless = options.headless;
+        return launcher::run(launcher_options);
+    }
+#else
+    if (explicit_launcher) {
+        return error_usage(
+            "the graphical launcher requires SDL3 (SDL3 was not found at configure time); use --prepare/--play");
+    }
+#endif
+#ifdef WACH_PORTABLE
+#ifndef WACH_HAVE_SDL3
+    // Headless build: keep the previous double-click behaviour (play when prepared).
     if (!options.play && !options.disc.has_value() && !options.config_explicit &&
         !fs::is_regular_file(options.config_path) && portable::is_complete(data_dir)) {
         options.play = true;
     }
+#endif
 #endif
     std::string module_path;
     if (options.play) {
@@ -530,6 +603,9 @@ int run(int argc, char** argv) {
     }
     if (options.language.has_value()) {
         table.set("localization", "language", toml::Value::make_string(*options.language));
+    }
+    if (options.fullscreen) {
+        table.set("video", "fullscreen", toml::Value::make_boolean(true));
     }
     if (options.play) {
         table.set("paths", "disc", toml::Value::make_string(*options.disc));

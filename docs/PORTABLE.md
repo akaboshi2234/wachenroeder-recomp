@@ -79,10 +79,18 @@ saves directory under `<data>/saves`, then starts the game. Headless checks
 accept the usual flags, e.g. `--headless --frames 380 --screenshot shot.ppm
 --trace-out trace.jsonl`.
 
-When the portable executable is launched with no arguments and no `config.toml`
-in the current directory, it looks for `config.toml` beside the executable and
-plays the prepared default data directory if `complete` is present. The
-graphical launcher wraps the same prepare/play flow.
+When the portable executable is launched with no arguments, it opens the **graphical
+launcher** (left panel with brand/clock and disc artwork, gold frame, side menu buttons,
+keyboard + gamepad navigation; pt-BR interface by default). The launcher's "Jogar" button
+runs the same `--play` flow, and without prepared data it opens a prepare page that
+wraps `--prepare` with a progress bar. Builds made with `-DWACH_ENABLE_SDL3=OFF` keep the
+CLI only. Look, palette, menus, artwork extraction and diagnostics: `docs/LAUNCHER.md`
+in the source repository.
+
+After `--prepare` compiles the recompiled blocks, it also captures the title screen,
+prologue portraits and a gameplay scene from your own disc into `<data>/launcher/art/`
+for the launcher (with a procedural emblem fallback when absent). Those PPM files are
+game-derived, stay inside your private data directory and are never packaged.
 
 ## Data directory layout (private, never distribute)
 
@@ -96,6 +104,8 @@ graphical launcher wraps the same prepare/play flow.
 ├── libwachblocks.so          compiled block module (wachblocks.dll on Windows)
 ├── compile.log               compiler output
 ├── saves/                    backup RAM / saves
+├── launcher.json             launcher preferences (UI/game language, fullscreen)
+├── launcher/art/             title.ppm, prologue.ppm, scene.ppm captured from your disc
 └── work/                     baseline_trace.jsonl, fallback.jsonl, blocks.json
 ```
 
@@ -124,14 +134,19 @@ other user data. Add `--zig /path/to/zig` to bundle a Zig toolchain under
 ```sh
 scripts/test-portable.sh build-portable/Wachenroeder-Recomp-Linux-x64 \
   "$HOME/Downloads/Wachenroder/Wachenroder - t148/Wachenroder - t148.cue" \
-  /tmp/wach-portable-test "$HOME/.hermes/reports/wachenroeder/portable.png"
+  /tmp/wach-portable-test "$HOME/.hermes/reports/wachenroeder/portable.png" \
+  "$HOME/.hermes/reports/wachenroeder/latest.png"
 ```
 
 The script checks the package contains no game-derived files, rejects a wrong
 input, runs a real prepare from your dump, verifies the cached rerun keeps the
-marker, plays headless with the compiled module, compares the AOT checkpoint
-trace against the interpreter baseline with `tools/recomp/verify_trace.py`,
-and converts the last frame to PNG when `ffmpeg` is available.
+marker, checks the launcher artwork extracted into `<data>/launcher/art/`
+(`title.ppm`, `prologue.ppm`, `scene.ppm` + `disc.json`), renders the graphical
+launcher headlessly and saves its PNG (fifth argument; skipped with a notice on
+builds without SDL3), plays headless with the compiled module, compares the AOT
+checkpoint trace against the interpreter baseline with
+`tools/recomp/verify_trace.py`, and converts the last game frame to PNG when
+`ffmpeg` is available.
 
 ## Legal / BYOA
 

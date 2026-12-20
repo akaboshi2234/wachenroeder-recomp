@@ -1,0 +1,174 @@
+// launcher_core.hpp - platform-neutral model for the Wachenröder graphical launcher.
+//
+// The launcher looks like the London Recompiled front-end (left panel with
+// brand/clock, side menu of icon buttons, double gold frame) painted with the
+// Wachenröder title-screen palette. Everything in this file is pure C++ so it
+// builds and is unit-tested without SDL3 or Dear ImGui; the SDL3/ImGui view
+// lives in launcher_ui.cpp.
+//
+// BYOA: the launcher ships no game artwork. After `--prepare` recompiles the
+// user's own disc, screenshots captured from that disc (title, prologue
+// portraits, scene) are stored in <data>/launcher/art/*.ppm and composed into
+// the launcher. When they are missing the view draws a procedural fallback.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "runtime/types.hpp"
+
+namespace wach::app::launcher {
+
+// ---------------------------------------------------------------------------
+// Palette sampled from the Wachenröder title screen (704x480/320x224 frames):
+// obsidian background, rusted plaque, brass/gold lettering, ivory highlights,
+// patina-green machinery and the blue-violet "PRESS START BUTTON" accent.
+// ---------------------------------------------------------------------------
+struct Rgb {
+    u8 r;
+    u8 g;
+    u8 b;
+};
+
+inline constexpr Rgb kObsidian{0x0a, 0x0c, 0x0c};   // dark negative space
+inline constexpr Rgb kCharcoal{0x14, 0x11, 0x0f};   // window gradient ends
+inline constexpr Rgb kUmber{0x2a, 0x1f, 0x18};      // panels / buttons
+inline constexpr Rgb kPlaque{0x3d, 0x2c, 0x21};     // title plaque
+inline constexpr Rgb kBronze{0x80, 0x68, 0x40};     // plaque edge metal
+inline constexpr Rgb kBrass{0xb0, 0x80, 0x58};      // hairlines / subtitles
+inline constexpr Rgb kGold{0xf0, 0xc8, 0x88};       // lettering / focus
+inline constexpr Rgb kIvory{0xf7, 0xf6, 0xf5};      // bright text
+inline constexpr Rgb kPromptBlue{0x7d, 0x7d, 0xf8}; // PRESS START accent
+inline constexpr Rgb kSkyBlue{0xa0, 0xa0, 0xf8};    // prompt highlight
+inline constexpr Rgb kPatina{0x4d, 0x5a, 0x47};     // green metal
+inline constexpr Rgb kPatinaLight{0x70, 0x80, 0x70};  // mottled metal highlight
+inline constexpr Rgb kAsh{0xa8, 0x9b, 0x86};        // secondary text
+
+// ---------------------------------------------------------------------------
+// Pages and home menu
+// ---------------------------------------------------------------------------
+enum class Page { Home, Prepare, Settings, Controls, Language, Chapters, Saves };
+
+const char* page_id(Page page);  // stable CLI/JSON id ("home", "prepare", ...)
+bool parse_page(const std::string& id, Page& out);
+const char* page_title_key(Page page);
+
+enum class MenuId { Play, Continue, Settings, Controls, Language, Chapters, Saves, Quit };
+
+struct MenuEntry {
+    MenuId id;
+    const char* label_key;  // tr() key
+    const char* icon;       // view-side icon name
+    bool primary;           // filled gold button
+};
+
+// Jogar, Continuar, Configurações, Controles, Idioma, Capítulos, Partidas salvas, Sair.
+std::span<const MenuEntry> home_menu();
+const char* menu_label_key(MenuId id);
+
+// ---------------------------------------------------------------------------
+// Built-in UI translations (pt-BR default, en-US, ja-JP)
+// ---------------------------------------------------------------------------
+struct UiLocale {
+    const char* id;
+    const char* name;
+};
+
+std::span<const UiLocale> ui_locales();
+bool is_ui_locale(const std::string& id);
+// Returns the localized string for *key*; falls back to en-US and then to the
+// key itself so a missing entry never shows a blank widget.
+const char* tr(const std::string& locale, const char* key);
+
+// ---------------------------------------------------------------------------
+// Launcher preferences (<data>/launcher.json). Private to the user's data dir.
+// ---------------------------------------------------------------------------
+struct Config {
+    std::string schema = "wach.launcher/1";
+    std::string ui_language = "pt-BR";
+    std::string game_language = "ja-JP";
+    bool fullscreen = false;
+    bool vsync = true;
+};
+
+// Missing file -> defaults, returns true. Malformed file -> defaults, *error
+// filled, returns false (never blocks the launcher).
+bool load_config(const std::string& path, Config& out, std::string* error = nullptr);
+bool save_config(const std::string& path, const Config& cfg, std::string* error = nullptr);
+std::string launcher_config_path(const std::string& data_dir);
+
+// ---------------------------------------------------------------------------
+// Artwork extracted from the user's disc (never committed, never packaged)
+// ---------------------------------------------------------------------------
+struct ArtSlot {
+    const char* key;          // "title" | "prologue" | "landscape"
+    const char* filename;     // relative to <data>/launcher/art
+    const char* caption_key;  // tr() key describing the picture
+};
+
+std::span<const ArtSlot> art_slots();
+std::string art_directory(const std::string& data_dir);  // <data>/launcher/art
+
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<u8> rgb;  // width * height * 3, top-down
+    bool valid() const { return width > 0 && height > 0 && rgb.size() == static_cast<std::size_t>(width) * height * 3; }
+};
+
+// Binary PPM (P6, maxval 255). Returns false with *error on malformed input.
+bool decode_ppm(std::span<const u8> bytes, Image& out, std::string* error = nullptr);
+bool load_ppm(const std::string& path, Image& out, std::string* error = nullptr);
+// Writes a binary PPM from tightly packed RGB bytes.
+bool write_ppm(const std::string& path, int width, int height, std::span<const u8> rgb, std::string* error = nullptr);
+
+// Existing artwork files for the known slots, in slot order, as UTF-8 paths.
+std::vector<std::string> find_art(const std::string& data_dir);
+
+// ---------------------------------------------------------------------------
+// PNG screenshot writer (RGB8, top-down; alpha ignored). Uses stored DEFLATE
+// blocks so the launcher needs no zlib/PNG dependency.
+// ---------------------------------------------------------------------------
+bool write_png(const std::string& path, int width, int height, std::span<const u8> rgba, std::string* error = nullptr);
+
+// ---------------------------------------------------------------------------
+// Saves and chapters shown by the launcher. Today the game writes its backup
+// RAM image into <data>/saves; the robust slot format is a separate task, so
+// discovery is deliberately directory-based and never invents entries.
+// ---------------------------------------------------------------------------
+struct SaveFile {
+    std::string name;
+    u64 size = 0;
+    std::string modified;  // "YYYY-MM-DD HH:MM" local time, empty when unknown
+};
+
+std::string saves_directory(const std::string& data_dir);  // <data>/saves
+std::vector<SaveFile> list_saves(const std::string& data_dir, std::string* error = nullptr);
+bool has_any_save(const std::string& data_dir);
+
+struct Chapter {
+    int index = 0;
+    bool unlocked = false;
+    std::string title;
+};
+// Campaign chapters are listed only when recorded in <data>/saves/chapters.json
+// (future robust-saves task); an absent or empty file yields no entries.
+std::vector<Chapter> list_chapters(const std::string& data_dir);
+
+// Launcher navigation reference shown on the "Controles" page. All three
+// fields are tr() keys so the table follows the selected UI language.
+struct BindingRow {
+    const char* action_key;
+    const char* keyboard_key;
+    const char* gamepad_key;
+};
+std::span<const BindingRow> launcher_bindings();
+std::span<const BindingRow> game_bindings();
+
+// Formats a byte count for the saves list ("32,0 KB" in pt-BR, "32.0 KB" in en).
+std::string format_byte_size(u64 bytes, const std::string& locale);
+
+}  // namespace wach::app::launcher

@@ -72,6 +72,7 @@ set(WACH_CORE_SOURCES
     src/app/toml_lite.cpp
     src/app/module.cpp
     src/app/portable.cpp
+    src/app/launcher_core.cpp
     src/recomp/sh2_lift.cpp
 )
 
@@ -113,7 +114,12 @@ if(WIN32)
     # NOMINMAX keeps std::min/std::max working next to any Windows SDK headers;
     # _CRT_SECURE_NO_WARNINGS silences MSVC C4996 on std::getenv in app.cpp.
     target_compile_definitions(wach_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
-    if(WACH_PORTABLE)
+endif()
+if(WACH_PORTABLE)
+    # app.cpp (in wach_core) gates the portable --prepare/--play/launcher flow
+    # on WACH_PORTABLE, so the definition must reach the core library too.
+    target_compile_definitions(wach_core PUBLIC WACH_PORTABLE=1)
+    if(WIN32)
         # Export the generated-block ABI from WachRecomp.exe for wachblocks.dll.
         target_compile_definitions(wach_core PUBLIC WACH_MODULE_EXPORTS)
     endif()
@@ -133,6 +139,27 @@ if(WACH_ENABLE_SDL3)
         target_link_libraries(wach_platform_sdl3 PUBLIC wach_core PRIVATE SDL3::SDL3)
         target_compile_definitions(wach_platform_sdl3 PUBLIC WACH_HAVE_SDL3=1)
         wach_apply_warnings(wach_platform_sdl3)
+        # Dear ImGui (MIT) renders the graphical launcher; vendored under
+        # third_party/imgui with its license. Only built when SDL3 is present.
+        set(WACH_IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
+        add_library(wach_imgui STATIC
+            ${WACH_IMGUI_DIR}/imgui.cpp
+            ${WACH_IMGUI_DIR}/imgui_draw.cpp
+            ${WACH_IMGUI_DIR}/imgui_tables.cpp
+            ${WACH_IMGUI_DIR}/imgui_widgets.cpp
+            ${WACH_IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
+            ${WACH_IMGUI_DIR}/backends/imgui_impl_sdlrenderer3.cpp
+        )
+        target_include_directories(wach_imgui PUBLIC ${WACH_IMGUI_DIR} ${WACH_IMGUI_DIR}/backends)
+        target_link_libraries(wach_imgui PUBLIC SDL3::SDL3)
+        if(MSVC)
+            target_compile_options(wach_imgui PRIVATE /utf-8 /EHsc)
+        endif()
+        # app.cpp (in wach_core) dispatches the graphical launcher when SDL3 is
+        # available, so the view and its Dear ImGui backend join the core lib.
+        target_sources(wach_core PRIVATE src/app/launcher_ui.cpp)
+        target_link_libraries(wach_core PUBLIC wach_imgui SDL3::SDL3)
+        target_compile_definitions(wach_core PUBLIC WACH_HAVE_SDL3=1)
         message(STATUS "SDL3 backend: enabled (${SDL3_DIR})")
     else()
         message(STATUS "SDL3 backend: SDL3 not found - building headless null backend only")
@@ -145,10 +172,13 @@ endif()
 # Generated block translation units are linked directly into the executable
 # (not a static library) so their WACH_REGISTER_BLOCK static registrars are
 # always pulled in by the linker.
-add_executable(wach
+set(WACH_EXE_SOURCES
     src/main.cpp
     src/platform/platform_factory.cpp
     ${WACH_GENERATED_BLOCK_SOURCES}
+)
+add_executable(wach
+    ${WACH_EXE_SOURCES}
 )
 target_link_libraries(wach PRIVATE wach_core)
 target_include_directories(wach PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -157,7 +187,7 @@ if(WIN32)
     target_link_libraries(wach PRIVATE shell32)
 endif()
 if(WACH_SDL3_AVAILABLE)
-    target_link_libraries(wach PRIVATE wach_platform_sdl3)
+    target_link_libraries(wach PRIVATE wach_platform_sdl3 wach_imgui SDL3::SDL3)
     target_compile_definitions(wach PRIVATE WACH_HAVE_SDL3=1)
 endif()
 if(WACH_PORTABLE)
@@ -180,6 +210,10 @@ if(WACH_BUILD_TESTS)
     target_compile_definitions(wach_selftest PRIVATE WACH_TEST_SOURCE_DIR="${WACH_TEST_SOURCE_DIR}")
     wach_apply_warnings(wach_selftest)
     add_test(NAME wach_selftest COMMAND wach_selftest)
+    add_executable(wach_launcher_test tests/launcher_test.cpp)
+    target_link_libraries(wach_launcher_test PRIVATE wach_core)
+    wach_apply_warnings(wach_launcher_test)
+    add_test(NAME wach_launcher_test COMMAND wach_launcher_test)
     if(WACH_SDL3_AVAILABLE)
         add_executable(wach_pad_test tests/pad_sdl.cpp)
         target_link_libraries(wach_pad_test PRIVATE wach_platform_sdl3 SDL3::SDL3)

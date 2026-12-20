@@ -8,6 +8,7 @@
 | `discover.py` | M2 | Seed blocks from fallback PCs and extra entry points, recover CFG (delay slots, splits, branch targets), persist blocks/edges; 5,206 blocks recovered for the boot/title `0;1` module |
 | `lift.py` | M2 | Lower blocks to readable C++20 against `src/runtime/recomp.hpp`; emit chunked `blocks_gen_*.cpp` plus `WACH_REGISTER_BLOCK_META` size/max-cycle metadata |
 | `aot_pipeline.py` | M2 | Reproducible end-to-end acceptance test: interpreter trace + fallback log → discover → lift → CMake build with `-DWACH_GENERATED_BLOCKS_DIR` → AOT run → `verify_trace.py` comparison |
+| `src/recomp/sh2_lift.cpp` | M2 | C++ port of the discover/lift pipeline used by the portable launcher (compiles the user's own disc locally without Python; output byte-identical to `lift.py`) |
 
 ## Quick start
 

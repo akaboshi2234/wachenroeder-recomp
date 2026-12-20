@@ -1,0 +1,141 @@
+# Wachenröder Recomp — portable BYOA package (Linux x64 / Windows x64)
+
+This package contains **no game files**. It is the Bring Your Own Assets
+(BYOA) distribution of the Wachenröder static-recompilation project: you point
+it at your own legally owned copy of *Wachenröder* (Sega Saturn, serial
+**GS-9183**), and it prepares everything locally on your machine.
+
+The package holds only the `WachRecomp` launcher/runtime, configuration, empty
+external string tables, the runtime headers needed to compile recompiled
+blocks, and documentation. Disc images, extracted executables, generated C++
+blocks, compiled modules and saves always live in your private data directory
+and must never be redistributed.
+
+## Requirements
+
+- **Linux x86-64:** SDL3 ≥ 3.2 runtime library (`libsdl3`) unless the package
+  was built headless (`-DWACH_ENABLE_SDL3=OFF`). To build recompiled blocks on
+  first run: a C++20 compiler (`g++`/`clang++` from `PATH`, or `WACH_CXX`/`CXX`),
+  **or** a Linux Zig binary placed at `tools/zig/zig` (with its `lib/`
+  directory) in the package folder. Bundled Zig takes precedence over the
+  system compiler.
+- **Windows x64:** the package includes `WachRecomp.lib` (the executable's
+  import library). Compiling `wachblocks.dll` requires MSVC Build Tools
+  (`cl.exe`) or `clang-cl` on the environment — or Zig at `tools/zig/zig.exe`
+  when the executable was built with the GNU/clang ABI. The Windows portable
+  build is exercised by the GitHub Actions CI matrix.
+- **CHD input only:** `chdman` (MAME tools) on `PATH` or `WACH_CHDMAN`. CHD
+  files are converted to a temporary CUE/BIN and then cooked natively. CUE/BIN
+  and cooked ISO dumps need no extra tools.
+- About 1 GB of free space for the cooked Track 1 image, extracted boot
+  executable, generated block sources and compiled module.
+
+## Prepare (first run)
+
+```sh
+./WachRecomp --prepare --disc "/path/to/your/Wachenroeder.cue" --data /path/to/data
+./WachRecomp --play    --data /path/to/data
+```
+
+`--disc` accepts your original `.chd`, `.cue` (with its `.bin` tracks), a bare
+track-1 `.bin` (MODE1/2352 or cooked 2048), or a cooked `.iso`.
+
+If you omit `--data`, the data directory is chosen in this order:
+
+1. `recompdata` beside the executable, if that folder already exists;
+2. `WACH_DATA` / `RECOMPLAUNCHER_DATA` environment variable;
+3. Linux: `$XDG_DATA_HOME/wachenroeder-recomp` or `~/.local/share/wachenroeder-recomp`;
+   Windows: `%LOCALAPPDATA%\WachenroederRecomp`.
+
+`--prepare` prints `progress ...` lines and exits after printing
+`progress 1 Ready`. It performs:
+
+1. **Validate** — the disc must be a Sega Saturn disc (`SEGA SEGASATURN`
+   IP.BIN), product `GS-9183`, ISO9660, with boot executable `0;1` in the root
+   directory. Wrong inputs stop with a `wrong-input game ...` diagnostic.
+2. **Cook Track 1** — writes `track1.iso` (2,048-byte user sectors).
+3. **Extract `0;1`** — writes `extracted/0` (the boot executable, loaded at
+   `0x06004000`).
+4. **Discover blocks** — runs the interpreter baseline for 380 frames (boot
+   and title) in-process and records executed blocks.
+5. **Lift** — lowers the discovered SH-2 blocks to C++ (`generated/blocks_gen_*.cpp`),
+   byte-identical to `tools/recomp/lift.py`.
+6. **Compile** — builds `libwachblocks.so` (Linux) or `wachblocks.dll`
+   (Windows) with the system compiler or bundled Zig; the log is `compile.log`.
+7. Writes `disc.json` and finally the `complete` marker.
+
+A prepared data directory is reused: running `--prepare` again prints
+`progress 1 Ready` without touching the marker. Pass `--force` (or remove the
+`complete` marker) to rebuild.
+
+## Play
+
+```sh
+./WachRecomp --play --data /path/to/data
+```
+
+`--play` loads the cooked `track1.iso`, the compiled block module and the
+saves directory under `<data>/saves`, then starts the game. Headless checks
+accept the usual flags, e.g. `--headless --frames 380 --screenshot shot.ppm
+--trace-out trace.jsonl`.
+
+When the portable executable is launched with no arguments and no `config.toml`
+in the current directory, it looks for `config.toml` beside the executable and
+plays the prepared default data directory if `complete` is present. The
+graphical launcher wraps the same prepare/play flow.
+
+## Data directory layout (private, never distribute)
+
+```
+<data>/
+├── complete                  marker written last (presence = ready)
+├── track1.iso                cooked 2,048-byte/sector Track 1
+├── disc.json                 source/IP facts, block counts, compiler
+├── extracted/0               boot executable 0;1 (game data)
+├── generated/blocks_gen_*.cpp  locally lifted SH-2 blocks (game code)
+├── libwachblocks.so          compiled block module (wachblocks.dll on Windows)
+├── compile.log               compiler output
+├── saves/                    backup RAM / saves
+└── work/                     baseline_trace.jsonl, fallback.jsonl, blocks.json
+```
+
+## Build and package from source
+
+```sh
+# Linux
+cmake --preset portable-linux
+cmake --build --preset portable-linux
+python3 scripts/package-portable.py --build build-portable --platform linux
+
+# Windows (Developer PowerShell for VS 2022, x64)
+cmake --preset portable-windows
+cmake --build --preset portable-windows
+python scripts\package-portable.py --build build-portable --platform windows
+```
+
+Packaging stages `build-portable/Wachenroeder-Recomp-<Platform>-x64/` and an
+archive (`.tar.gz` on Linux, `.zip` on Windows). It refuses to include disc
+images, extracted data, generated block sources, compiled modules, markers or
+other user data. Add `--zig /path/to/zig` to bundle a Zig toolchain under
+`tools/zig/`.
+
+## Headless acceptance test (Linux)
+
+```sh
+scripts/test-portable.sh build-portable/Wachenroeder-Recomp-Linux-x64 \
+  "$HOME/Downloads/Wachenroder/Wachenroder - t148/Wachenroder - t148.cue" \
+  /tmp/wach-portable-test "$HOME/.hermes/reports/wachenroeder/portable.png"
+```
+
+The script checks the package contains no game-derived files, rejects a wrong
+input, runs a real prepare from your dump, verifies the cached rerun keeps the
+marker, plays headless with the compiled module, compares the AOT checkpoint
+trace against the interpreter baseline with `tools/recomp/verify_trace.py`,
+and converts the last frame to PNG when `ffmpeg` is available.
+
+## Legal / BYOA
+
+Wachenröder is © SEGA / TNS. This is a non-commercial fan preservation
+project, not affiliated with or endorsed by SEGA. No BIOS, disc image,
+extracted executable, generated code or save is included or redistributed.
+Keep your disc dump, prepared data directory and compiled modules private.

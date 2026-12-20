@@ -134,14 +134,15 @@ wachenroeder-recomp/
 │   └── blocks/.gitkeep                    generated block DBs live here (gitignored)
 ├── src/
 │   ├── main.cpp                           CLI entry point
-│   ├── app/                               config loading (toml_lite), app lifecycle
+│   ├── app/                               config loading (toml_lite), app lifecycle, portable BYOA pipeline + module loader
 │   ├── runtime/                           Saturn machine: bus, SH-2, SCU, SMPC, CD, VDP1/2, SCSP, 68k, ...
-│   ├── recomp/                            recompiler docs + generated code directory
+│   ├── recomp/                            recompiler docs, in-process sh2_lift (portable) + generated code directory
 │   ├── video/                             FrameBuffer, VideoSink, software renderer
 │   ├── audio/                             mixer (SCSP + CD-DA)
 │   ├── i18n/                              UTF-8, JSON tables, text layout, font metrics, locale
 │   ├── platform/                          Platform interface, SDL3 backend, null backend, fs
 │   └── game/                              Wachenröder profile + opt-in patch hooks
+├── scripts/                               package-portable.py, test-portable.sh (Linux/Windows portable BYOA)
 ├── tools/
 │   ├── wachlib/                           shared Python library (cue, iso9660, chd v5, ip.bin, diff, strings)
 │   ├── disc/                              inspect_disc.py, extract_files.py, compare_discs.py
@@ -230,6 +231,35 @@ ctest --test-dir build/linux-release --output-on-failure
 python3 -m unittest discover -s tools/tests -v
 ```
 
+### Portable BYOA package (Linux + Windows, no disc at build time)
+
+The portable build (`-DWACH_PORTABLE=ON`, presets `portable-linux` / `portable-windows`,
+executable `WachRecomp`) ships **no game data**. The user points it at their own original
+Wachenröder disc and everything derived from it is built locally into a private data directory
+(`recompdata` beside the executable if present, else `~/.local/share/wachenroeder-recomp` on
+Linux / `%LOCALAPPDATA%\WachenroederRecomp` on Windows; override with `--data` or `WACH_DATA`):
+
+```bash
+cmake --preset portable-linux && cmake --build --preset portable-linux
+python3 scripts/package-portable.py --build build-portable --platform linux
+# stage + run the real acceptance test in a disposable data directory:
+scripts/test-portable.sh build-portable/Wachenroeder-Recomp-Linux-x64 \
+  "$HOME/Downloads/Wachenroder/Wachenroder - t148/Wachenroder - t148.cue" \
+  /tmp/wach-portable-test "$HOME/.hermes/reports/wachenroeder/portable.png"
+```
+
+First run (`WachRecomp --prepare --disc <your CHD/CUE/BIN/ISO> --data <dir>`) validates the disc
+(IP.BIN `SEGA SEGASATURN` / product `GS-9183`, ISO9660, boot file `0;1`), cooks Track 1 to
+`track1.iso`, extracts `0;1`, runs the 380-frame interpreter baseline in-process to discover
+executed blocks, lifts them to C++ (built-in C++ port of `tools/recomp` — no Python needed, byte
+identical to `lift.py`), compiles them into `libwachblocks.so` (Linux) or `wachblocks.dll`
+(Windows) with the system compiler or a bundled Zig at `tools/zig/zig`, and writes the `complete`
+marker. `WachRecomp --play --data <dir>` loads the module and cooked image; cached `--prepare`
+runs print `progress 1 Ready` without touching the marker. CHD inputs are converted with
+`chdman` (`WACH_CHDMAN`/`PATH`); CUE/BIN/ISO inputs need no external tools. The packaging script
+refuses game-derived/generated files, and the Windows portable build and package are built in the
+CI matrix. Details for players and packagers: [`docs/PORTABLE.md`](docs/PORTABLE.md).
+
 ### Portability and CI
 
 - **Platform isolation:** OS-specific code lives in `src/platform/` (`fs`, `NullPlatform`, optional
@@ -251,6 +281,8 @@ python3 -m unittest discover -s tools/tests -v
   the presets on `ubuntu-latest` (GCC with `SDL3=OFF`, Clang with `SDL3=ON` — falling back headless when the
   package is absent) and on `windows-latest` (MSVC and clang-cl). Each job runs CTest and a headless smoke
   run; Linux also runs the Python tooling suite, and Windows also smoke-tests a non-ASCII config path.
+  Additional `portable-linux` / `portable-windows` jobs build the portable launcher, run CTest and stage
+  the asset-free package with `scripts/package-portable.py`.
 
 Without a disc the executable validates the configuration, loads the selected external string table, runs N
 stub frames and prints fallback-block counters. With a user-supplied disc image (--disc), the M1 runtime

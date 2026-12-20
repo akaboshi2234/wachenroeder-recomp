@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "app/module.hpp"
+#include "app/portable.hpp"
 #include "app/toml_lite.hpp"
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
@@ -28,6 +30,7 @@
 #include "i18n/string_table.hpp"
 #include "i18n/text_layout.hpp"
 #include "platform/fs.hpp"
+#include "recomp/sh2_lift.hpp"
 #include "runtime/recomp.hpp"
 #include "runtime/system.hpp"
 #include "video/software_renderer.hpp"
@@ -1044,6 +1047,71 @@ void test_fs() {
     CHECK(!error.empty());
 
     std::filesystem::remove_all(fs::path_from_utf8(dir), ec);
+    CHECK(!fs::executable_directory().empty());
+    CHECK(fs::is_directory(fs::executable_directory()));
+}
+
+void test_sh2_lift_and_portable() {
+    using namespace wach;
+    std::string error;
+
+    // SH-2 decode (mirrors tools/recomp/sh2_disasm.py formatting).
+    const recomp::DecodedInsn nop = recomp::decode_sh2(0x0009, 0x06004000u);
+    CHECK_EQ(nop.text, std::string("NOP"));
+    CHECK(!nop.delayed && nop.known);
+    const recomp::DecodedInsn rts = recomp::decode_sh2(0x000B, 0x06004000u);
+    CHECK_EQ(rts.text, std::string("RTS"));
+    CHECK(rts.delayed);
+    const recomp::DecodedInsn bra = recomp::decode_sh2(0xA002, 0x06004000u);
+    CHECK_EQ(bra.text, std::string("BRA 0x06004008"));
+    CHECK(bra.delayed && bra.has_target && bra.target == 0x06004008u);
+    const recomp::DecodedInsn unknown = recomp::decode_sh2(0xFFFF, 0x06004000u);
+    CHECK(!unknown.known);
+    CHECK_EQ(unknown.text, std::string(".word 0xFFFF"));
+
+    // Synthetic module: NOP; RTS; (delay slot) NOP at 0x06004000.
+    const std::vector<u8> image = {0x00, 0x09, 0x00, 0x0B, 0x00, 0x09};
+    const std::vector<recomp::Seed> seeds = {{CpuRole::Master, 0x06004000u}};
+    const std::vector<recomp::LiftBlock> blocks = recomp::discover_blocks(image, 0x06004000u, seeds, 128, &error);
+    CHECK_EQ(blocks.size(), std::size_t(1));
+    CHECK_EQ(blocks[0].cpu, std::string("master"));
+    CHECK_EQ(blocks[0].pc, 0x06004000u);
+    CHECK_EQ(blocks[0].size, 6u);
+    CHECK(blocks[0].liftable);
+    CHECK_EQ(blocks[0].end, std::string("delayed_rts"));
+    u32 max_cycles = 0;
+    const std::string source = recomp::emit_block_source(image, 0x06004000u, blocks[0], max_cycles, &error);
+    CHECK(source.find("void block_master_06004000(::wach::Sh2& cpu, ::wach::Bus& bus)") != std::string::npos);
+    CHECK(source.find("cpu.aot_finish_instruction(cycles);") != std::string::npos);
+    CHECK(max_cycles >= 2u);
+
+    const std::string dir = scratch_dir() + "/lift";
+    std::error_code ec;
+    std::filesystem::remove_all(fs::path_from_utf8(dir), ec);
+    int written = 0;
+    CHECK(recomp::lift_blocks_to_dir(image, 0x06004000u, blocks, 400, dir, &written, &error));
+    CHECK_EQ(written, 1);
+    std::string generated;
+    CHECK(fs::read_text_file(dir + "/blocks_gen_000.cpp", generated, &error));
+    CHECK(generated.find("WACH_REGISTER_BLOCK_META(CpuRole::Master, 0x06004000u, &block_master_06004000, 6u,") !=
+          std::string::npos);
+    CHECK(generated.find("#include \"runtime/aot_helpers.hpp\"") != std::string::npos);
+    CHECK(recomp::write_blocks_json(blocks, 0x06004000u, image.size(), dir + "/blocks.json", &error));
+    std::string json;
+    CHECK(fs::read_text_file(dir + "/blocks.json", json, &error));
+    CHECK(json.find("\"format\": \"wach-recomp-blocks-v1\"") != std::string::npos);
+    CHECK(json.find("\"end\": \"delayed_rts\"") != std::string::npos);
+    std::filesystem::remove_all(fs::path_from_utf8(dir), ec);
+
+    // Portable helpers (no disc data needed).
+    const std::string module = app::portable::module_filename();
+#ifdef _WIN32
+    CHECK(!module.empty());
+#else
+    CHECK_EQ(module, std::string("libwachblocks.so"));
+#endif
+    CHECK_EQ(app::portable::resolve_data_dir("/tmp/wach-data"), std::string("/tmp/wach-data"));
+    CHECK(!app::portable::is_complete(scratch_dir() + "/no-such-data-dir"));
 }
 
 }  // namespace
@@ -1067,6 +1135,7 @@ int main() {
     test_sound_irq_register_save();
     test_video_audio();
     test_fs();
+    test_sh2_lift_and_portable();
     std::filesystem::remove_all(wach::fs::path_from_utf8(scratch_dir()), ec);
     if (g_failures == 0) {
         std::cout << "ALL C++ SELF-TESTS PASSED\n";

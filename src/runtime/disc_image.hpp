@@ -1,11 +1,10 @@
 // disc_image.hpp - in-process disc image access for the Saturn CD block.
 //
-// Supports a cooked 2,048-byte/sector track-1 image produced by the launcher
-// from the user's own dump (.iso) and user-supplied CUE/BIN dumps directly
-// (MODE1/2352 or MODE2/2352 data track 1). CHD files are converted to a local
-// cooked image by tools/recomp/launcher.py; no game data ships with this
-// project. Also contains a small ISO9660 reader for the flat root directory
-// Saturn discs use (boot executable lookup and IP.BIN facts).
+// Supports a cooked 2,048-byte/sector track-1 image (.iso), CUE/BIN dumps
+// (.cue, or a bare track-1 .bin: MODE1/2352 or cooked 2048) and — through the
+// portable launcher's chdman conversion step — CHD v5 dumps. No game data
+// ships with this project. Also contains a small ISO9660 reader for the flat
+// root directory Saturn discs use (boot executable lookup and IP.BIN facts).
 #pragma once
 
 #include <cstdint>
@@ -67,7 +66,7 @@ public:
 
 private:
     bool parse_cue_track1(const std::string& cue_path, std::string& bin_path, std::string& mode,
-                          u64& index01_frames, std::string& error);
+                          u64& index01_frames, u64& track_frames, std::string& error);
 
     std::string path_;
     Format format_ = Format::Cooked2048;

@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "app/module.hpp"
+#include "app/portable.hpp"
 #include "app/toml_lite.hpp"
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
@@ -46,6 +48,11 @@ struct Options {
     bool print_config = false;
     bool help = false;
     bool version = false;
+    bool prepare = false;
+    bool play = false;
+    bool force = false;
+    std::optional<std::string> data;
+    std::optional<std::string> module;
     std::optional<std::string> disc;
     std::optional<std::string> bios;
     std::optional<std::string> language;
@@ -75,6 +82,13 @@ void print_usage(std::ostream& out) {
            "  --trace-out PATH     Write deterministic per-frame checkpoint JSONL\n"
            "  --screenshot PATH    Save the last presented frame (PPM for null, BMP for SDL3)\n"
            "  --fallback-log PATH  Write the fallback block log JSONL (also when empty)\n"
+           "  --module PATH        Load a recompiled block module (libwachblocks.so / wachblocks.dll)\n"
+           "  --prepare            Portable BYOA setup: validate --disc, cook Track 1, extract 0;1,\n"
+           "                       lift and compile recompiled blocks into the data directory\n"
+           "  --play               Run from a prepared portable data directory\n"
+           "  --data DIR           Portable data directory (default: recompdata beside the\n"
+           "                       executable if present, else the per-user data directory)\n"
+           "  --force              With --prepare: rebuild even when the complete marker exists\n"
            "  --print-config       Print the effective configuration and exit\n"
            "  --help, -h           Show this help and exit\n"
            "  --version            Show version and exit\n"
@@ -146,6 +160,31 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
         } else if (name == "--print-config") {
             if (!reject_inline()) return false;
             options.print_config = true;
+        } else if (name == "--prepare") {
+            if (!reject_inline()) return false;
+            options.prepare = true;
+        } else if (name == "--play") {
+            if (!reject_inline()) return false;
+            options.play = true;
+        } else if (name == "--force") {
+            if (!reject_inline()) return false;
+            options.force = true;
+        } else if (name == "--data") {
+            std::string value;
+            if (!take_value(value)) return false;
+            if (value.empty()) {
+                error = "option --data requires a non-empty directory";
+                return false;
+            }
+            options.data = value;
+        } else if (name == "--module") {
+            std::string value;
+            if (!take_value(value)) return false;
+            if (value.empty()) {
+                error = "option --module requires a non-empty path";
+                return false;
+            }
+            options.module = value;
         } else if (name == "--config") {
             if (!take_value(options.config_path)) return false;
             if (options.config_path.empty()) {
@@ -425,6 +464,52 @@ int run(int argc, char** argv) {
     }
 
     // -------------------------------------------------------------------
+    // Portable BYOA flow (--prepare / --play).
+    // -------------------------------------------------------------------
+    const std::string data_dir = portable::resolve_data_dir(options.data.value_or(""));
+    if (options.prepare) {
+        if (!options.disc.has_value() || options.disc->empty()) {
+            return error_usage("option --prepare requires --disc PATH (your original Wachenröder CHD/CUE/BIN)");
+        }
+        return portable::prepare(*options.disc, options.data.value_or(""), options.force);
+    }
+#ifdef WACH_PORTABLE
+    // Double-click launch: prepared data present and no local config.toml.
+    if (!options.play && !options.disc.has_value() && !options.config_explicit &&
+        !fs::is_regular_file(options.config_path) && portable::is_complete(data_dir)) {
+        options.play = true;
+    }
+#endif
+    std::string module_path;
+    if (options.play) {
+        std::string play_error;
+        std::string cooked_iso;
+        if (!portable::check_play_ready(data_dir, &cooked_iso, &module_path, &play_error)) {
+            return error_config(play_error);
+        }
+        options.disc = cooked_iso;
+    } else if (options.module.has_value()) {
+        module_path = *options.module;
+    }
+    if (!module_path.empty()) {
+        std::string module_error;
+        if (!load_blocks_module(module_path, &module_error)) {
+            return error_runtime(module_error);
+        }
+    }
+
+    // Resolve default config next to the executable when the cwd has none.
+    if (!options.config_explicit && !fs::is_regular_file(options.config_path)) {
+        const std::string exe_dir = fs::executable_directory();
+        if (!exe_dir.empty()) {
+            const std::string candidate = fs::resolve_path(exe_dir, "config.toml");
+            if (fs::is_regular_file(candidate)) {
+                options.config_path = candidate;
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------
     // Load configuration and apply CLI overrides.
     // -------------------------------------------------------------------
     if (!fs::is_regular_file(options.config_path)) {
@@ -445,6 +530,15 @@ int run(int argc, char** argv) {
     }
     if (options.language.has_value()) {
         table.set("localization", "language", toml::Value::make_string(*options.language));
+    }
+    if (options.play) {
+        table.set("paths", "disc", toml::Value::make_string(*options.disc));
+        table.set("paths", "saves_dir", toml::Value::make_string(fs::resolve_path(data_dir, "saves")));
+        if (!options.fallback_log.has_value()) {
+            // Keep the portable package directory read-only: block logging is a
+            // recompilation-tooling feature and would write logs/ next to the exe.
+            table.set("emulation", "enable_fallback_logging", toml::Value::make_boolean(false));
+        }
     }
 
     RuntimeConfig cfg;

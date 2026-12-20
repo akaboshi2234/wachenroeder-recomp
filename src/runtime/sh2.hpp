@@ -13,6 +13,15 @@
 
 #include "runtime/types.hpp"
 
+#ifndef WACH_MODULE_API
+#if defined(_WIN32) && defined(WACH_MODULE_EXPORTS)
+// Exported from WachRecomp.exe for locally compiled wachblocks.dll modules.
+#define WACH_MODULE_API __declspec(dllexport)
+#else
+#define WACH_MODULE_API
+#endif
+#endif
+
 namespace wach {
 
 class Bus;
@@ -209,12 +218,12 @@ private:
     };
 
     bool is_onchip(u32 address) const { return (address & 0x1FFFFFFFu) >= 0x1FFFFE00u; }
-    u8 read8(Bus& bus, u32 address);
-    u16 read16(Bus& bus, u32 address);
-    u32 read32(Bus& bus, u32 address);
-    void write8(Bus& bus, u32 address, u8 value);
-    void write16(Bus& bus, u32 address, u16 value);
-    void write32(Bus& bus, u32 address, u32 value);
+    WACH_MODULE_API u8 read8(Bus& bus, u32 address);
+    WACH_MODULE_API u16 read16(Bus& bus, u32 address);
+    WACH_MODULE_API u32 read32(Bus& bus, u32 address);
+    WACH_MODULE_API void write8(Bus& bus, u32 address, u8 value);
+    WACH_MODULE_API void write16(Bus& bus, u32 address, u16 value);
+    WACH_MODULE_API void write32(Bus& bus, u32 address, u32 value);
 
     u8 onchip_read8(u32 offset);
     u16 onchip_read16(u32 offset);

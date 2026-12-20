@@ -17,6 +17,16 @@
 
 #include "runtime/types.hpp"
 
+#ifndef WACH_MODULE_API
+#if defined(_WIN32) && defined(WACH_MODULE_EXPORTS)
+// The portable build loads locally compiled block modules (wachblocks.dll)
+// that resolve the runtime ABI from the executable's import library.
+#define WACH_MODULE_API __declspec(dllexport)
+#else
+#define WACH_MODULE_API
+#endif
+#endif
+
 namespace wach {
 
 class Sh2;
@@ -102,8 +112,8 @@ public:
     void clear();
 
     // Called by generated code (usually through WACH_REGISTER_BLOCK).
-    void register_block(CpuRole cpu, u32 pc, BlockFn fn, std::string module = {}, u32 size = 0,
-                        u32 max_cycles = 0);
+    WACH_MODULE_API void register_block(CpuRole cpu, u32 pc, BlockFn fn, std::string module = {}, u32 size = 0,
+                                        u32 max_cycles = 0);
     // Returns nullptr when the block must run through the interpreter fallback.
     BlockFn lookup(CpuRole cpu, u32 pc) const;
     // Full dispatch metadata for the budget-aware AOT fast path.
@@ -167,8 +177,8 @@ BlockRegistry& generated_blocks();
 
 // Helper behind WACH_REGISTER_BLOCK; registers into generated_blocks().
 struct BlockRegistrar {
-    BlockRegistrar(CpuRole cpu, u32 pc, BlockFn fn, const char* module = nullptr, u32 size = 0,
-                   u32 max_cycles = 0);
+    WACH_MODULE_API BlockRegistrar(CpuRole cpu, u32 pc, BlockFn fn, const char* module = nullptr, u32 size = 0,
+                                   u32 max_cycles = 0);
 };
 
 #define WACH_DETAIL_CAT2(a, b) a##b

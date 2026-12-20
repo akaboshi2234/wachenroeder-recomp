@@ -1,0 +1,116 @@
+#!/bin/sh
+# Smoke-test a staged Linux portable BYOA package in a disposable data directory.
+# Usage: scripts/test-portable.sh <install-dir> <disc.cue|.chd|.bin|.iso> [work-dir] [screenshot.png]
+set -eu
+
+if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
+    echo "Usage: $0 install-dir disc [work-dir] [screenshot.png]" >&2
+    exit 2
+fi
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+repo=$(cd -- "$here/.." && pwd)
+install=$(cd -- "$1" && pwd)
+disc=$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
+if [ "$#" -ge 3 ]; then
+    mkdir -p -- "$3"
+    work=$(cd -- "$3" && pwd)
+else
+    work=$(mktemp -d "${TMPDIR:-/tmp}/wach-portable-test.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT HUP INT TERM
+fi
+screenshot_png=${4:-}
+data="$work/data"
+exe="$install/WachRecomp"
+[ -x "$exe" ] || { echo "Missing executable: $exe" >&2; exit 1; }
+[ -f "$disc" ] || { echo "Missing disc: $disc" >&2; exit 1; }
+if [ -e "$data/complete" ]; then
+    echo "Use a disposable data directory without prepared data: $data" >&2
+    exit 1
+fi
+
+check_package() {
+    if find "$install" \( -name '*.iso' -o -name '*.chd' -o -name '*.cue' -o -name '*.bin' \
+        -o -name '*.img' -o -name 'complete' -o -name 'disc.json' -o -name 'track1.iso' \
+        -o -name 'blocks_gen_*.cpp' -o -name 'libwachblocks.so' -o -name '*.ppm' \) -print | grep -q .; then
+        echo "Portable package contains game-derived or generated files" >&2
+        exit 1
+    fi
+    for dir in generated extracted recompdata complete logs saves; do
+        if [ -e "$install/$dir" ]; then
+            echo "Portable package contains generated or user data: $dir" >&2
+            exit 1
+        fi
+    done
+}
+check_package
+
+mkdir -p -- "$data"
+echo "== Rejecting a wrong input =="
+if "$exe" --prepare --disc "$install/README.md" --data "$data" >"$work/wrong.log" 2>&1; then
+    echo "Wrong input was accepted" >&2
+    exit 1
+fi
+grep -q '^wrong-input game ' "$work/wrong.log" || {
+    echo "Missing wrong-input diagnostic" >&2
+    cat "$work/wrong.log" >&2
+    exit 1
+}
+[ ! -e "$data/complete" ] || { echo "Marker written for wrong input" >&2; exit 1; }
+
+echo "== First setup (validate, cook Track 1, extract 0;1, lift and compile blocks) =="
+"$exe" --prepare --disc "$disc" --data "$data" >"$work/setup.log" 2>&1 || {
+    cat "$work/setup.log" >&2
+    exit 1
+}
+cat "$work/setup.log"
+grep -q '^progress 1 Ready' "$work/setup.log"
+for file in "$data/complete" "$data/disc.json" "$data/track1.iso" "$data/extracted/0" \
+            "$data/generated/blocks_gen_000.cpp" "$data/libwachblocks.so" \
+            "$data/work/fallback.jsonl" "$data/work/baseline_trace.jsonl"; do
+    [ -s "$file" ] || { echo "Missing setup output: $file" >&2; exit 1; }
+done
+marker="$data/complete"
+before=$(stat -c %Y "$marker")
+
+echo "== Cached setup =="
+"$exe" --prepare --disc "$disc" --data "$data" | tee "$work/cache.log"
+grep -q '^progress 1 Ready' "$work/cache.log"
+[ "$(stat -c %Y "$marker")" = "$before" ] || { echo "Cache was replaced" >&2; exit 1; }
+
+echo "== Playing headless with the locally compiled module =="
+(
+    cd -- "$work"
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+        "$exe" --play --data "$data" --headless --frames 380 \
+        --trace-out "$work/aot_trace.jsonl" --screenshot "$work/aot_play.ppm" \
+        >"$work/play.log" 2>&1
+) || {
+    cat "$work/play.log" >&2
+    exit 1
+}
+cat "$work/play.log"
+grep -q 'engine      : static recompiler (AOT blocks) + interpreter fallback' "$work/play.log"
+grep -Eq 'blocks      : [1-9][0-9]* registered, [0-9]+ executed, [0-9]+ fallback hits, [1-9][0-9]* AOT hits' "$work/play.log"
+[ -s "$work/aot_play.ppm" ] || { echo "Missing screenshot PPM" >&2; exit 1; }
+
+echo "== Comparing AOT trace against the interpreter baseline =="
+if [ -f "$repo/tools/recomp/verify_trace.py" ]; then
+    python3 "$repo/tools/recomp/verify_trace.py" --runtime "$work/aot_trace.jsonl" \
+        --oracle "$data/work/baseline_trace.jsonl" --json "$work/verify.json"
+    grep -q '"ok": true' "$work/verify.json" || { echo "AOT trace mismatch" >&2; exit 1; }
+else
+    echo "verify_trace.py not found; skipping trace comparison"
+fi
+
+if [ -n "$screenshot_png" ] && command -v ffmpeg >/dev/null 2>&1; then
+    mkdir -p -- "$(dirname -- "$screenshot_png")"
+    ffmpeg -y -v error -i "$work/aot_play.ppm" -frames:v 1 "$screenshot_png"
+    echo "screenshot: $screenshot_png"
+fi
+
+if [ -e "$data/profile" ]; then
+    echo "Unexpected player profile created" >&2
+    exit 1
+fi
+check_package
+echo "PASS Linux portable setup and checks"

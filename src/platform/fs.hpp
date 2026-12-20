@@ -38,6 +38,11 @@ std::string parent_directory(const std::string& path);
 bool ensure_directory(const std::string& path, std::string* error = nullptr);
 bool ensure_parent_directory(const std::string& path, std::string* error = nullptr);
 std::string current_directory();
+// Absolute UTF-8 path of the running executable (Linux /proc/self/exe,
+// Windows GetModuleFileNameW); empty when it cannot be determined.
+std::string executable_path();
+// Directory containing the running executable (empty when unknown).
+std::string executable_directory();
 
 // Atomically replaces *to* with *from* (overwriting an existing file), matching
 // POSIX rename semantics on every platform. On Windows this uses MoveFileExW

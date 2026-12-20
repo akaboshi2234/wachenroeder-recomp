@@ -2,9 +2,12 @@
 
 This directory holds generated artefacts only. No generated code is committed.
 
-- `generated/` — output of `tools/recomp/lift.py`: `blocks_gen.cpp` / chunked
-  `blocks_gen_*.cpp` plus optional headers. Everything in `generated/` except `.gitkeep` and
-  `blocks_stub.cpp` is gitignored.
+- `sh2_lift.{hpp,cpp}` — in-process C++ port of `sh2_disasm.py` + `discover.py` +
+  `lift.py` used by the portable BYOA launcher (`WachRecomp --prepare`) so no Python
+  installation is needed on the player's machine. Output is byte-identical to `lift.py`.
+- `generated/` — output of `tools/recomp/lift.py` (or the portable C++ lifter):
+  `blocks_gen.cpp` / chunked `blocks_gen_*.cpp` plus optional headers. Everything in
+  `generated/` except `.gitkeep` and `blocks_stub.cpp` is gitignored.
 - Generated translation units register blocks with `WACH_REGISTER_BLOCK_META` (see
   `src/runtime/recomp.hpp`) using the ABI `void block_fn(Sh2& cpu, Bus& bus)`, including the
   block byte size and worst-case SH-2 cycle cost.

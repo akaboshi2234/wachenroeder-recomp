@@ -19,6 +19,7 @@ endif()
 option(WACH_ENABLE_SDL3 "Build the SDL3 platform backend when SDL3 is installed" ON)
 option(WACH_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(WACH_BUILD_TESTS "Build the C++ component self-tests (CTest)" ON)
+option(WACH_PORTABLE "Build the portable BYOA launcher (WachRecomp, loads locally compiled block modules)" OFF)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -69,6 +70,9 @@ set(WACH_CORE_SOURCES
     src/game/wachenroeder.cpp
     src/app/app.cpp
     src/app/toml_lite.cpp
+    src/app/module.cpp
+    src/app/portable.cpp
+    src/recomp/sh2_lift.cpp
 )
 
 # ---------------------------------------------------------------------------
@@ -109,7 +113,12 @@ if(WIN32)
     # NOMINMAX keeps std::min/std::max working next to any Windows SDK headers;
     # _CRT_SECURE_NO_WARNINGS silences MSVC C4996 on std::getenv in app.cpp.
     target_compile_definitions(wach_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+    if(WACH_PORTABLE)
+        # Export the generated-block ABI from WachRecomp.exe for wachblocks.dll.
+        target_compile_definitions(wach_core PUBLIC WACH_MODULE_EXPORTS)
+    endif()
 endif()
+target_link_libraries(wach_core PUBLIC ${CMAKE_DL_LIBS})
 wach_apply_warnings(wach_core)
 
 # ---------------------------------------------------------------------------
@@ -151,6 +160,12 @@ if(WACH_SDL3_AVAILABLE)
     target_link_libraries(wach PRIVATE wach_platform_sdl3)
     target_compile_definitions(wach PRIVATE WACH_HAVE_SDL3=1)
 endif()
+if(WACH_PORTABLE)
+    target_compile_definitions(wach PRIVATE WACH_PORTABLE=1)
+    # ENABLE_EXPORTS: -rdynamic on Linux and an import library on Windows so
+    # the locally compiled block module can resolve the runtime ABI.
+    set_target_properties(wach PROPERTIES ENABLE_EXPORTS ON OUTPUT_NAME "WachRecomp")
+endif()
 wach_apply_warnings(wach)
 
 # ---------------------------------------------------------------------------
@@ -182,3 +197,4 @@ message(STATUS "  C++ standard : ${CMAKE_CXX_STANDARD}")
 message(STATUS "  Build type   : ${CMAKE_BUILD_TYPE}")
 message(STATUS "  SDL3 backend : ${WACH_SDL3_AVAILABLE}")
 message(STATUS "  Self-tests   : ${WACH_BUILD_TESTS}")
+message(STATUS "  Portable     : ${WACH_PORTABLE}")

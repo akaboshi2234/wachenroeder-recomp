@@ -119,3 +119,61 @@ jobs:
           Copy-Item config.toml, game.cfg -Destination $dir
           Copy-Item strings -Destination $dir -Recurse
           .\build\windows-release\wach.exe --headless --frames 1 --config "$dir\config.toml" | Out-Null
+
+  portable-linux:
+    name: Linux portable BYOA build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Configure portable preset
+        run: cmake --preset portable-linux -DWACH_ENABLE_SDL3=OFF -DWACH_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset portable-linux
+
+      - name: C++ self-tests (CTest)
+        run: ctest --test-dir build-portable --output-on-failure
+
+      - name: Stage and verify asset-free package
+        run: python3 scripts/package-portable.py --build build-portable --platform linux
+
+      - name: Python tooling tests
+        run: python3 -m unittest discover -s tools/tests -v
+
+  portable-windows:
+    name: Windows portable BYOA build
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ensure Ninja
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y
+          }
+
+      - name: Configure portable preset
+        run: cmake --preset portable-windows -DWACH_ENABLE_SDL3=OFF -DWACH_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset portable-windows
+
+      - name: C++ self-tests (CTest)
+        run: ctest --test-dir build-portable --output-on-failure
+
+      - name: Stage and verify asset-free package
+        run: python scripts/package-portable.py --build build-portable --platform windows

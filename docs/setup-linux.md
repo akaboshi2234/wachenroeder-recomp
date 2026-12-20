@@ -147,3 +147,22 @@ PPM is byte-identical to the interpreter one (`cmp`), and the title-screen scree
 git status --short --ignored   # build/, cache/, logs/ and __pycache__/ must show as ignored (!!)
 git status --short             # only tracked source/doc changes should be listed
 ```
+
+## 7. Portable BYOA package (Linux; Windows details in docs/PORTABLE.md)
+
+```bash
+cmake --preset portable-linux && cmake --build --preset portable-linux
+python3 scripts/package-portable.py --build build-portable --platform linux
+scripts/test-portable.sh build-portable/Wachenroeder-Recomp-Linux-x64 \
+  "$HOME/Downloads/Wachenroder/Wachenroder - t148/Wachenroder - t148.cue" \
+  /tmp/wach-portable-test "$HOME/.hermes/reports/wachenroeder/portable.png"
+```
+
+The portable executable `WachRecomp` has no build-time disc dependency. `--prepare --disc <dump>
+--data <dir>` validates the disc, cooks Track 1, extracts `0;1`, runs the 380-frame interpreter
+baseline, lifts blocks with the in-process C++ lifter (byte-identical to `tools/recomp/lift.py`),
+compiles `libwachblocks.so` with the system compiler or bundled Zig, and writes `complete`.
+`--play --data <dir>` loads `libwachblocks.so` and the cooked image; the staged package contains
+no game assets (`build-portable/Wachenroeder-Recomp-Linux-x64`). The acceptance script uses a
+disposable data directory and checks the AOT trace matches the interpreter baseline. For `.chd`
+inputs put `chdman` on `PATH` or set `WACH_CHDMAN`; CUE/BIN and ISO need none.

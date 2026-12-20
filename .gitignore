@@ -37,7 +37,9 @@
 
 # Build output
 /build/
+/build-portable/
 /out/
+/recompdata/
 CMakeUserPresets.json
 
 # Reference translation material (must stay local and read-only)

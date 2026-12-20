@@ -56,12 +56,42 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
+    },
+    {
+      "name": "portable-linux",
+      "displayName": "Linux x64 portable launcher (BYOA, Ninja)",
+      "inherits": "linux-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "binaryDir": "${sourceDir}/build-portable",
+      "cacheVariables": {
+        "WACH_PORTABLE": "ON"
+      }
+    },
+    {
+      "name": "portable-windows",
+      "displayName": "Windows x64 portable launcher (BYOA, Ninja)",
+      "inherits": "windows-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "binaryDir": "${sourceDir}/build-portable",
+      "cacheVariables": {
+        "WACH_PORTABLE": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "windows-release", "configurePreset": "windows-release" },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
-    { "name": "linux-debug", "configurePreset": "linux-debug" }
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "portable-linux", "configurePreset": "portable-linux" },
+    { "name": "portable-windows", "configurePreset": "portable-windows" }
   ]
 }

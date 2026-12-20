@@ -58,17 +58,25 @@ void DiscImage::close() {
 }
 
 bool DiscImage::parse_cue_track1(const std::string& cue_path, std::string& bin_path, std::string& mode,
-                                  u64& index01_frames, std::string& error) {
+                                  u64& index01_frames, u64& track_frames, std::string& error) {
+    track_frames = 0;
     std::ifstream cue(fs::path_from_utf8(cue_path));
     if (!cue) {
         error = "cannot open CUE sheet: " + cue_path;
         return false;
     }
     const std::filesystem::path cue_dir = fs::path_from_utf8(cue_path).parent_path();
+    struct CueTrack {
+        int number = 0;
+        std::string file;
+        std::string mode;
+        bool has_index00 = false;
+        u64 index00 = 0;
+        bool has_index01 = false;
+        u64 index01 = 0;
+    };
+    std::vector<CueTrack> tracks;
     std::string current_file;
-    bool in_track1 = false;
-    bool found_track1 = false;
-    bool found_index01 = false;
     std::string line;
     while (std::getline(cue, line)) {
         // Strip a UTF-8 BOM on the first line if present.
@@ -102,34 +110,60 @@ bool DiscImage::parse_cue_track1(const std::string& cue_path, std::string& bin_p
             int number = 0;
             std::string track_mode;
             iss >> number >> track_mode;
-            if (number == 1) {
-                in_track1 = true;
-                found_track1 = true;
-                mode = upper(track_mode);
-                bin_path = current_file;
-            } else {
-                in_track1 = false;
-            }
-        } else if (keyword == "INDEX" && in_track1) {
+            CueTrack track;
+            track.number = number;
+            track.file = current_file;
+            track.mode = upper(track_mode);
+            tracks.push_back(track);
+        } else if (keyword == "INDEX" && !tracks.empty()) {
             int index = 0;
             std::string mmssff;
             iss >> index >> mmssff;
-            if (index == 1) {
-                int mm = 0, ss = 0, ff = 0;
-                char colon1 = 0, colon2 = 0;
-                std::istringstream time_stream(mmssff);
-                if (!(time_stream >> mm >> colon1 >> ss >> colon2 >> ff) || colon1 != ':' || colon2 != ':' ||
-                    mm < 0 || ss < 0 || ff < 0) {
-                    error = "malformed INDEX 01 time in CUE sheet: " + line;
-                    return false;
-                }
-                index01_frames = static_cast<u64>(mm) * 60u * 75u + static_cast<u64>(ss) * 75u + static_cast<u64>(ff);
-                found_index01 = true;
-                break;
+            int mm = 0, ss = 0, ff = 0;
+            char colon1 = 0, colon2 = 0;
+            std::istringstream time_stream(mmssff);
+            if (!(time_stream >> mm >> colon1 >> ss >> colon2 >> ff) || colon1 != ':' || colon2 != ':' || mm < 0 ||
+                ss < 0 || ff < 0) {
+                error = "malformed INDEX time in CUE sheet: " + line;
+                return false;
+            }
+            const u64 frames = static_cast<u64>(mm) * 60u * 75u + static_cast<u64>(ss) * 75u + static_cast<u64>(ff);
+            if (index == 0) {
+                tracks.back().has_index00 = true;
+                tracks.back().index00 = frames;
+            } else if (index == 1) {
+                tracks.back().has_index01 = true;
+                tracks.back().index01 = frames;
             }
         }
     }
-    if (!found_track1 || bin_path.empty() || !found_index01) {
+    for (const CueTrack& track : tracks) {
+        if (track.number == 1) {
+            if (!track.has_index01 || track.file.empty()) {
+                error = "CUE sheet has no track 1 with FILE/INDEX 01: " + cue_path;
+                return false;
+            }
+            bin_path = track.file;
+            mode = track.mode;
+            index01_frames = track.index01;
+            const u64 start = track.has_index00 ? track.index00 : track.index01;
+            u64 end = 0;
+            for (const CueTrack& other : tracks) {
+                if (other.number == track.number || other.file != track.file) {
+                    continue;
+                }
+                const u64 other_start = other.has_index00 ? other.index00 : other.index01;
+                if (other_start > start && (end == 0 || other_start < end)) {
+                    end = other_start;
+                }
+            }
+            if (end > start) {
+                track_frames = end - start;
+            }
+            break;
+        }
+    }
+    if (bin_path.empty()) {
         error = "CUE sheet has no track 1 with FILE/INDEX 01: " + cue_path;
         return false;
     }
@@ -146,10 +180,11 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
     const std::string ext = upper(fs::utf8_from_path(fs::path_from_utf8(path).extension()));
     std::string data_path = path;
     u64 index01 = 0;
+    u64 cue_track_frames = 0;
     std::string cue_mode;
 
     if (ext == ".CUE") {
-        if (!parse_cue_track1(path, data_path, cue_mode, index01, error)) {
+        if (!parse_cue_track1(path, data_path, cue_mode, index01, cue_track_frames, error)) {
             // Also accept cooked images mistakenly supplied via CUE.
             if (error_out != nullptr) {
                 *error_out = error;
@@ -171,6 +206,35 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
         }
     } else if (ext == ".ISO" || ext == ".IMG") {
         format_ = Format::Cooked2048;
+    } else if (ext == ".BIN") {
+        // Bare track-1 dump: detect MODE1/2352 raw sectors (12-byte sync
+        // pattern, or IP.BIN at LBA 16 user data offset 16) vs cooked 2048.
+        std::ifstream probe(fs::path_from_utf8(path), std::ios::binary);
+        auto read_at = [&probe](std::streamoff offset, char* out, std::streamsize size) {
+            probe.clear();
+            probe.seekg(offset, std::ios::beg);
+            return probe.read(out, size).gcount() == size;
+        };
+        static constexpr char kSync[12] = {0, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF,
+                                           (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, 0};
+        char head[12] = {};
+        char ip_raw[16] = {};
+        char ip_cooked[16] = {};
+        const bool has_sync = read_at(0, head, 12) && std::memcmp(head, kSync, 12) == 0;
+        const bool raw_ip = read_at(16LL * 2352LL + 16LL, ip_raw, 16) && std::memcmp(ip_raw, "SEGA SEGASATURN", 15) == 0;
+        const bool cooked_ip =
+            read_at(16LL * 2048LL, ip_cooked, 16) && std::memcmp(ip_cooked, "SEGA SEGASATURN", 15) == 0;
+        if (has_sync || raw_ip) {
+            format_ = Format::Mode1Raw2352;
+        } else if (cooked_ip) {
+            format_ = Format::Cooked2048;
+        } else {
+            if (error_out != nullptr) {
+                *error_out = "unrecognised .bin disc layout (expected a MODE1/2352 track 1 dump or a cooked 2048 image): " +
+                             path;
+            }
+            return false;
+        }
     } else if (ext == ".CHD") {
         if (error_out != nullptr) {
             *error_out = "CHD files are converted by the launcher into a local cooked track image; "
@@ -217,15 +281,23 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
             data_offset_ = index01 * 2352u + 24u;
             break;
     }
-    if (logical_size < data_offset_) {
+    const u64 track_start = index01 * sector_bytes;
+    if (logical_size < track_start + (format_ == Format::Cooked2048 ? 0u : 16u)) {
         if (error_out != nullptr) {
             *error_out = "track image is smaller than its INDEX 01 offset: " + data_path;
         }
         file_.close();
         return false;
     }
-    const u64 available = logical_size - data_offset_;
-    sectors_ = static_cast<u32>(available / sector_bytes);
+    // Count complete sectors from the start of the track (user data starts at
+    // +16/+24 inside each raw sector, so the last sector is still complete).
+    // For CUE sheets the data track ends at the next track in the same file
+    // (single-BIN dumps contain CD-DA tracks after Track 1).
+    const u64 track_bytes = logical_size - track_start;
+    sectors_ = static_cast<u32>(track_bytes / sector_bytes);
+    if (cue_track_frames > 0 && cue_track_frames < sectors_) {
+        sectors_ = static_cast<u32>(cue_track_frames);
+    }
     if (sectors_ == 0) {
         if (error_out != nullptr) {
             *error_out = "track image contains no complete sectors: " + data_path;

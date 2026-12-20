@@ -193,6 +193,34 @@ std::string current_directory() {
     return utf8_from_path(cwd);
 }
 
+std::string executable_path() {
+#ifdef _WIN32
+    std::vector<wchar_t> buffer(1024);
+    for (;;) {
+        const DWORD size = ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (size == 0) {
+            return {};
+        }
+        if (size < buffer.size() - 1) {
+            return utf8_from_path(std::filesystem::path(std::wstring(buffer.data(), size)));
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+#else
+    std::error_code ec;
+    const std::filesystem::path path = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (ec) {
+        return {};
+    }
+    return utf8_from_path(path);
+#endif
+}
+
+std::string executable_directory() {
+    const std::string path = executable_path();
+    return path.empty() ? std::string() : parent_directory(path);
+}
+
 bool replace_file(const std::string& from, const std::string& to, std::string* error) {
 #ifdef _WIN32
     const std::filesystem::path source = path_from_utf8(from);

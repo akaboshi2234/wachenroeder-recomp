@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/wachenroeder-recomp/glossary.schema.json",
+  "title": "Wachenröder Recomp glossary",
+  "type": "object",
+  "required": ["schema", "terms"],
+  "properties": {
+    "schema": { "const": "wach.glossary/1" },
+    "game": { "type": "string", "default": "wachenroeder" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "updated": { "type": "string" },
+    "policies": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "rule", "status"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]*$" },
+          "term_en": { "type": ["string", "null"], "description": "Form used to detect occurrences in ref_en." },
+          "original_jp": { "type": ["string", "null"] },
+          "category": {
+            "enum": ["title", "proper_noun", "character_name", "setting_term", "intentional_german", "other"]
+          },
+          "rule": { "enum": ["keep", "translate"] },
+          "preferred_pt_br": { "type": ["string", "null"], "minLength": 1 },
+          "forbidden_pt_br": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "case_sensitive": { "type": "boolean", "default": true },
+          "diacritics_required": { "type": "boolean", "default": true },
+          "notes": { "type": "string" },
+          "status": { "enum": ["seed", "verified"] },
+          "source": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

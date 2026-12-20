@@ -1,0 +1,55 @@
+{
+  "schema": "wach.glossary/1",
+  "game": "wachenroeder",
+  "revision": 1,
+  "updated": "2026-12-20",
+  "policies": {
+    "proper_nouns": "Character, place and faction names are kept verbatim unless a glossary entry explicitly says otherwise. Always preserve diacritics (e.g. Wachenröder, never Wachenroder). Follow the grammatical gender noted in an entry when adding articles or adjectives.",
+    "setting_terms": "Recurring invented or technical terms must use the preferred pt-BR form from this glossary every time they occur. Record new recurring terms here before translating them ad hoc.",
+    "intentional_german": "German words, titles and quotations that appear in the original or the English reference are intentional stylistic elements. Keep them in German with original spelling and diacritics (ä ö ü ß), optionally italicized in-game; do not 'correct' them into Portuguese. If a gloss is needed for comprehension, place it in notes or a separate translation note, not inside the German quotation."
+  },
+  "terms": [
+    {
+      "id": "title_wachenroeder",
+      "term_en": "Wachenröder",
+      "original_jp": null,
+      "category": "title",
+      "rule": "keep",
+      "preferred_pt_br": "Wachenröder",
+      "forbidden_pt_br": ["Wachenroder", "Wachenroeder"],
+      "case_sensitive": true,
+      "diacritics_required": true,
+      "notes": "German title. Keep the umlaut (ö) everywhere, including UI headings and credits. TODO(re): confirm the Japanese title spelling and whether any subtitle exists.",
+      "status": "seed",
+      "source": "user-brief"
+    },
+    {
+      "id": "char_sledge",
+      "term_en": "Sledge",
+      "original_jp": null,
+      "category": "character_name",
+      "rule": "keep",
+      "preferred_pt_br": "Sledge",
+      "forbidden_pt_br": [],
+      "case_sensitive": true,
+      "diacritics_required": true,
+      "notes": "Proper noun supplied in the project brief. Do not translate or inflect. TODO(re): confirm the character's role and the Japanese spelling of the name; add other party members as they are confirmed.",
+      "status": "seed",
+      "source": "user-brief"
+    },
+    {
+      "id": "term_steam_refine_gear",
+      "term_en": "Steam Refine Gear",
+      "original_jp": null,
+      "category": "setting_term",
+      "rule": "translate",
+      "preferred_pt_br": "Equipamento de Refino a Vapor",
+      "forbidden_pt_br": ["Steam Refine Gear"],
+      "case_sensitive": true,
+      "diacritics_required": true,
+      "notes": "Setting term supplied via the English reference. TODO(re): confirm the Japanese term and its in-game meaning, then review this pt-BR rendering with the glossary owner. While the term is active, pt-BR lines must use the preferred form rather than the English words.",
+      "status": "seed",
+      "source": "user-brief"
+    }
+  ]
+}

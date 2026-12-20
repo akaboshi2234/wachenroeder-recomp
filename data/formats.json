@@ -1,0 +1,99 @@
+{
+  "schema": "wach.formats/1",
+  "game": "wachenroeder",
+  "updated": "2026-12-20",
+  "note": "Machine-readable registry of reverse-engineering status. status: unknown | header-only | partial | decoded. Never promote a format without recorded evidence in docs/re-notes.md.",
+  "formats": [
+    {
+      "id": "disc.ipbin",
+      "name": "Saturn IP.BIN header",
+      "status": "decoded",
+      "tools": ["tools/wachlib/ipbin.py"],
+      "evidence": "Parsed from both workspace dumps: GS-9183 V1.005 19980701, JT, J, WACHENRODER, ip_size=0x1800, first_read=0x06004000."
+    },
+    {
+      "id": "disc.cuebin",
+      "name": "CUE/BIN (MODE1/2352 + AUDIO)",
+      "status": "decoded",
+      "tools": ["tools/wachlib/cue.py"],
+      "evidence": "t148 reference disc: Track 1 MODE1/2352 189340 sectors; Tracks 2-5 AUDIO with INDEX 00 pregaps."
+    },
+    {
+      "id": "disc.chd",
+      "name": "CHD v5 CD image (cdlz/cdzl/cdfl)",
+      "status": "partial",
+      "tools": ["tools/wachlib/chd.py"],
+      "notes": "User data (2048 B/sector) decoded for Track 1; ECC bytes and 96 B subcode not regenerated. cdfl needs external ffmpeg. Audio tracks not exposed for CD-DA extraction.",
+      "evidence": "Original JP disc: hunk 19584, unit 2448, Track 1 MODE1_RAW 189337 frames."
+    },
+    {
+      "id": "archive.pac-ps",
+      "name": "PAC / PS container header",
+      "status": "header-only",
+      "tools": [],
+      "observed": "Big-endian u32 entry count + u32 offsets (e.g. MEM01.PAC 48 entries, TITLE.PAC 24, BACKUP.PAC 12).",
+      "unknown": ["sub-block compression format", "entry semantics per file family"]
+    },
+    {
+      "id": "archive.pac-ps.subblock",
+      "name": "PAC / PS compressed sub-blocks",
+      "status": "unknown",
+      "tools": [],
+      "todo": "TODO(re): identify compression (candidate family: LZSS/RLE variants) and write a decoder; verify round-trip against original files."
+    },
+    {
+      "id": "text.scripts",
+      "name": "Event/menu script text encoding (EVTTK, MM, RAND, WB, SENG, ...)",
+      "status": "unknown",
+      "tools": [],
+      "todo": "TODO(re): locate text streams after archive decompression, determine encoding (Shift-JIS vs glyph index), control codes, box geometry."
+    },
+    {
+      "id": "font.ascii-pac",
+      "name": "ASCII.PAC (suspected font/glyph archive)",
+      "status": "unknown",
+      "tools": [],
+      "observed": "89,949 B original -> 103,117 B in t148 (+13,168 B); probably Latin glyphs added by translation.",
+      "todo": "TODO(re): confirm font format, glyph dimensions, width table."
+    },
+    {
+      "id": "boot.0;1",
+      "name": "Boot executable (first-read file)",
+      "status": "partial",
+      "tools": ["tools/recomp/sh2_disasm.py"],
+      "observed": "404,832 B at LBA 34 loaded to 0x06004000; starts with SH-2 code (d4 08 df 06 ...). t148 differs in 1,210 bytes.",
+      "todo": "TODO(re): module map, entry point, text/font routines, CD read path."
+    },
+    {
+      "id": "video.cak",
+      "name": "FMV movie archives (.CAK, 18 files)",
+      "status": "unknown",
+      "tools": [],
+      "observed": "Byte-identical between original and t148 (e.g. OPENING.CAK ~44 MB, MV01-MV17.CAK).",
+      "todo": "TODO(re): codec and container (M3 scope)."
+    },
+    {
+      "id": "audio.acx",
+      "name": "BGM.ACX / VOICE.ACX",
+      "status": "unknown",
+      "tools": [],
+      "observed": "Byte-identical between discs; BGM.ACX ~134 MB, VOICE.ACX present.",
+      "todo": "TODO(re): streaming format and relationship to SOUND.HED / SE_ALL*.BIN."
+    },
+    {
+      "id": "audio.sound-hed-bin",
+      "name": "SOUND.HED + SE_ALL1/2/3.BIN",
+      "status": "unknown",
+      "tools": [],
+      "observed": "Byte-identical between discs.",
+      "todo": "TODO(re): sound driver container (possibly for MC68EC000 + SCSP); do not assume."
+    },
+    {
+      "id": "cdda.tracks",
+      "name": "CD-DA audio tracks (Tracks 2-5)",
+      "status": "decoded",
+      "tools": ["tools/wachlib/cue.py"],
+      "observed": "4 audio tracks, 1043 / 17324 / 12117 / 11814 sectors; CHT2 pregaps 150 / 149 / 149 / 149 frames."
+    }
+  ]
+}

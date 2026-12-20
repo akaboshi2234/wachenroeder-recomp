@@ -1,0 +1,8 @@
+{
+  "schema": "wach.stringtable/1",
+  "locale": "ja-JP",
+  "game": "wachenroeder",
+  "revision": 1,
+  "notes": "Faithful default locale. Original Japanese text is read from the user's original disc at runtime; this external table is a hook for future overrides/tools and intentionally ships empty. Do not commit extracted game text here.",
+  "entries": []
+}

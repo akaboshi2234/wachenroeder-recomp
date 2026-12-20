@@ -1,0 +1,86 @@
+# config.toml - local runtime configuration (tracked defaults; copy or override per user)
+# ---------------------------------------------------------------------------
+# Faithful mode is the baseline. Every switch under [enhancements] is opt-in
+# and defaults to false / "nearest". BYOA: paths below point to files YOU own;
+# no disc image, BIOS, or extracted asset is ever shipped with this project.
+# Relative paths are resolved against the directory containing this file.
+# ---------------------------------------------------------------------------
+
+[general]
+game_cfg = "game.cfg"
+log_level = "info"                 # "error" | "warn" | "info" | "debug" | "trace"
+
+[paths]
+# Disc image: a .cue referencing MODE1/2352 .bin tracks, or a .chd (CHD v5, CD).
+# Leave empty and pass --disc on the command line instead.
+disc = ""
+# Optional user-dumped Saturn BIOS (512 KiB). Never bundle or commit a BIOS.
+bios = ""
+# Where backup RAM images / save states are written (gitignored).
+saves_dir = "saves"
+# Block database used by tools/recomp (generated, gitignored).
+block_db = "data/blocks/wachenroeder.sqlite"
+
+[video]
+# Internal resolution in faithful mode follows the game's VDP2 mode;
+# these values are the window / high-resolution enhancement targets.
+width = 704
+height = 480
+fullscreen = false
+integer_scale = true
+
+[audio]
+sample_rate = 44100
+channels = 2
+cdda_volume = 100                  # 0..100
+scsp_volume = 100                  # 0..100
+
+[emulation]
+# M1 executes every not-yet-recompiled basic block through the interpreter
+# fallback and counts hot blocks. Keep enabled until M2 verification passes.
+fallback_interpreter = true
+enable_fallback_logging = true
+# "user" loads a user-supplied 512 KiB BIOS dump; "hle" uses clean-room HLE
+# (incomplete - TODO(M1): boot ROM HLE is not implemented yet).
+bios_mode = "user"
+# Optional deterministic trace from an external oracle (Ymir / Mednafen harness).
+# Format and comparison live in tools/recomp/verify_trace.py (TODO(M2)).
+oracle_trace = ""
+verify_frames = 0
+
+[localization]
+# Original disc language. ja-JP is the faithful default.
+source_language = "ja-JP"
+# Active external string table: "ja-JP" | "en-US" | "pt-BR".
+language = "ja-JP"
+# When true, the layout validator must pass before a locale is accepted
+# (word-wrap, control codes, placeholders, max_width/line count).
+strict_layout = true
+# Keep original spacing/layout; font replacement is a separate opt-in below.
+[localization.font]
+# TODO(re): game font encoding/width tables are unknown; until reversed the
+# runtime uses a monospace placeholder metric for tooling only.
+metrics = "placeholder-monospace"
+
+[saves]
+# Backup RAM image (32 KiB) under paths.saves_dir; format TODO(re).
+backup_ram_file = "backup_ram.bin"
+
+[input]
+# TODO(M3): map SDL3 gamepad/keyboard to Saturn digital + 3D control pad.
+# Values are SDL scancode names once the front-end input layer lands.
+
+[enhancements]
+# All opt-in. Faithful default = everything here false / "nearest".
+widescreen_16_9 = false            # TODO(M3): requires VDP2 aspect/scroll audit
+hi_res = false                     # TODO(M3): 2x/4x upscale + font rework
+texture_filtering = "nearest"      # "nearest" | "bilinear"
+replace_font = false               # external TTF/atlas font with full pt-BR coverage
+fast_forward = false
+skip_fmv = false
+save_states = false
+unlock_expressions = false         # placeholder for opt-in game-specific extras (TODO(re))
+
+[debug]
+trace_io = false
+print_frame_hash = false

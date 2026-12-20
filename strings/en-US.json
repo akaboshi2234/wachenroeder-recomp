@@ -1,0 +1,8 @@
+{
+  "schema": "wach.stringtable/1",
+  "locale": "en-US",
+  "game": "wachenroeder",
+  "revision": 1,
+  "notes": "External en-US table. Loads a local, user-supplied English script (e.g. extracted from a fan translation the user owns) at runtime. Reference text must never be committed or shipped with this repository; this template ships empty.",
+  "entries": []
+}

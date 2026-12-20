@@ -1,0 +1,67 @@
+# ---------------------------------------------------------------------------
+# BYOA: never commit disc images, BIOS dumps, extracted game assets or saves.
+# ---------------------------------------------------------------------------
+*.chd
+*.cue
+*.bin
+*.iso
+*.img
+*.mdf
+*.mds
+*.nrg
+*.ccd
+*.sub
+*.dat
+*.toc
+*.raw
+*.wav
+*.flac
+*.mp3
+*.ogg
+
+# Extracted / generated data
+/extracted/
+/cache/
+/logs/
+/saves/
+/data/blocks/*.sqlite
+/data/blocks/*.sqlite-*
+/data/blocks/*.json
+# Locally generated recompiled blocks (never commit game code)
+/src/recomp/generated/*
+!/src/recomp/generated/.gitkeep
+!/src/recomp/generated/blocks_stub.cpp
+*.ppm
+*.png
+*.bmp
+
+# Build output
+/build/
+/out/
+CMakeUserPresets.json
+
+# Reference translation material (must stay local and read-only)
+/reference/
+*_fan_translation*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Keep placeholders
+!**/.gitkeep

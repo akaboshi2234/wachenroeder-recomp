@@ -1,0 +1,8 @@
+{
+  "schema": "wach.stringtable/1",
+  "locale": "pt-BR",
+  "game": "wachenroeder",
+  "revision": 1,
+  "notes": "Brazilian Portuguese game string table. Starts empty on purpose: no text may be shipped or committed from the disc or the fan translation. Populate entries once the PAC/PS text containers are reversed (M4); see docs/localization.md and strings/examples/demo.pt-BR.json. Validate with: python tools/i18n/validate_strings.py strings/pt-BR.json --glossary glossary.json",
+  "entries": []
+}

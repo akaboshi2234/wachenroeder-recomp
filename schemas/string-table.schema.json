@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/wachenroeder-recomp/string-table.schema.json",
+  "title": "Wachenröder Recomp string table",
+  "type": "object",
+  "required": ["schema", "locale", "entries"],
+  "properties": {
+    "schema": { "const": "wach.stringtable/1" },
+    "locale": { "type": "string", "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$" },
+    "game": { "type": "string", "default": "wachenroeder" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "notes": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "id", "context", "speaker", "original_jp", "ref_en", "target_pt_br",
+        "max_width", "control_codes", "status"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" },
+        "context": { "type": "string", "minLength": 1 },
+        "speaker": { "type": ["string", "null"] },
+        "original_jp": { "type": ["string", "null"], "description": "Japanese source from the user's own dump. Never shipped." },
+        "ref_en": { "type": ["string", "null"], "description": "English fan-translation reference. Local read-only cross-check; never shipped." },
+        "target_pt_br": { "type": ["string", "null"] },
+        "max_width": { "type": ["integer", "null"], "minimum": 1, "description": "Max line width in metric units (columns by default, pixels with --metrics)." },
+        "max_lines": { "type": ["integer", "null"], "minimum": 1 },
+        "control_codes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Control tokens/escapes used by this entry, e.g. \"{PLAYER}\", \"[WAIT]\", \"\\\\n\", \"\\\\t\"."
+        },
+        "preserve_linebreaks": { "type": "boolean" },
+        "status": { "enum": ["todo", "draft", "reviewed", "approved", "skip"] },
+        "notes": { "type": "string" },
+        "box": { "type": "string" },
+        "source_ref": {
+          "type": "object",
+          "properties": {
+            "file": { "type": "string" },
+            "lba": { "type": "integer", "minimum": 0 },
+            "offset": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["file"]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

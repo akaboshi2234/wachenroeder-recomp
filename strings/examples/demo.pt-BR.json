@@ -1,0 +1,89 @@
+{
+  "schema": "wach.stringtable/1",
+  "locale": "pt-BR",
+  "game": "wachenroeder",
+  "revision": 1,
+  "notes": "FICTIONAL demo entries for validator tests and format documentation only. They are not game text and must be deleted or kept clearly separate from the real table.",
+  "entries": [
+    {
+      "id": "demo.0001",
+      "context": "demo/dialogue",
+      "speaker": "Sledge",
+      "original_jp": "テストです。",
+      "ref_en": "This is a test.",
+      "target_pt_br": "Isto é um teste.",
+      "max_width": 24,
+      "max_lines": 2,
+      "control_codes": [],
+      "status": "draft",
+      "notes": "Fictional sample line showing required fields."
+    },
+    {
+      "id": "demo.0002",
+      "context": "demo/dialogue",
+      "speaker": null,
+      "original_jp": "{PLAYER}、ようこそ。\n準備はいいか？",
+      "ref_en": "{PLAYER}, welcome.\nAre you ready?",
+      "target_pt_br": "{PLAYER}, bem-vindo.\nPronto para começar?",
+      "max_width": 26,
+      "max_lines": 2,
+      "control_codes": ["{PLAYER}", "\\n"],
+      "preserve_linebreaks": true,
+      "status": "draft",
+      "notes": "Fictional sample with a placeholder and an explicit line break."
+    },
+    {
+      "id": "demo.0003",
+      "context": "demo/dialogue",
+      "speaker": "Sledge",
+      "original_jp": null,
+      "ref_en": "The Steam Refine Gear is running.",
+      "target_pt_br": "O Equipamento de Refino a Vapor está funcionando.",
+      "max_width": 30,
+      "max_lines": 2,
+      "control_codes": [],
+      "status": "draft",
+      "notes": "Fictional sample using a glossary setting term (rule: translate)."
+    },
+    {
+      "id": "demo.0004",
+      "context": "demo/system",
+      "speaker": null,
+      "original_jp": null,
+      "ref_en": "Sledge arrives in Wachenröder.",
+      "target_pt_br": "Sledge chega a Wachenröder.",
+      "max_width": 30,
+      "max_lines": 1,
+      "control_codes": [],
+      "status": "draft",
+      "notes": "Fictional sample with glossary keep terms and diacritics."
+    },
+    {
+      "id": "demo.0005",
+      "context": "demo/menu",
+      "speaker": null,
+      "original_jp": null,
+      "ref_en": "Steam Refine Gear",
+      "target_pt_br": "Equipamento de Refino a Vapor",
+      "max_width": 16,
+      "max_lines": 2,
+      "control_codes": [],
+      "status": "reviewed",
+      "notes": "Fictional menu label that wraps onto two lines.",
+      "box": "menu"
+    },
+    {
+      "id": "demo.0006",
+      "context": "demo/system",
+      "speaker": null,
+      "original_jp": "[mp] 50",
+      "ref_en": "[mp] 50",
+      "target_pt_br": "[mp] 50",
+      "max_width": 12,
+      "max_lines": 1,
+      "control_codes": ["[mp]"],
+      "status": "skip",
+      "notes": "Fictional UI token; intentionally copied unchanged."
+    }
+  ]
+}

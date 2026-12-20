@@ -5,6 +5,7 @@
 #include "platform/sdl3_platform.hpp"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>  // SDL_SetMainReady (not pulled in by SDL.h)
 
 namespace wach::platform {
 
@@ -61,8 +62,10 @@ bool Sdl3Platform::init(const PlatformConfig& config, std::string* error) {
                                          static_cast<int>(config.height),
                                          SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
     } else {
+        // SDL3 3.4 has no SDL_LOGICAL_PRESENTATION_LINEAR; LETTERBOX scales with
+        // linear filtering while preserving the 4:3 aspect ratio.
         SDL_SetRenderLogicalPresentation(renderer_, static_cast<int>(config.width),
-                                         static_cast<int>(config.height), SDL_LOGICAL_PRESENTATION_LINEAR);
+                                         static_cast<int>(config.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
     }
 
     // Audio is best-effort: if no device can be opened the game still runs

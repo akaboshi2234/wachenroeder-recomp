@@ -194,7 +194,9 @@ python -m unittest discover -s tools/tests -v
 ## 5. Quick start (C++ build)
 
 Requires CMake ≥ 3.24, Ninja, and a C++20 compiler (MSVC 2022, clang-cl, GCC 12+, or Clang 15+). SDL3 is
-optional; without it the build produces only the headless `NullPlatform` backend.
+optional; without it the build produces only the headless `NullPlatform` backend. A verified Linux
+walkthrough (toolchain, SDL3 3.4 notes, Track 1 cooking, headless screenshot) is in
+[`docs/setup-linux.md`](docs/setup-linux.md).
 
 ```bash
 cmake --preset windows-release        # or linux-release; add -DWACH_ENABLE_SDL3=OFF to skip SDL3 detection

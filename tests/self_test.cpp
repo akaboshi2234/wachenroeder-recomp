@@ -664,7 +664,8 @@ void test_bus_system() {
     CHECK_EQ(system.cdda().current_track(), u8(3));
     CHECK(!system.cdda().play(9));
     CHECK(system.cdda().playing());
-    CHECK(!system.cdda().advance(2));
+    CHECK(system.cdda().advance(202));
+    CHECK_EQ(system.cdda().position_frames(), 2u);
     system.cdda().stop();
     CHECK(!system.cdda().playing());
 
@@ -763,6 +764,116 @@ void test_bus_system() {
     CHECK(bios.load_bytes(rom, &error));
     CHECK(bios.loaded());
     CHECK(bios.looks_like_saturn_ipl());
+}
+
+void test_sound_irq_register_save() {
+    using namespace wach;
+    Bus bus;
+    M68k cpu;
+    cpu.set_reset_vector(0x2000, 0x100);
+    auto ram = bus.sound_ram();
+    // MOVEM.L D1,-(SP) / MOVEM.L (SP)+,D1
+    const u8 program[] = {0x48,0xe7,0x40,0,0x4c,0xdf,0,2};
+    std::copy_n(program, 8, ram.begin()+0x100);
+    cpu.state().d[1] = 0x12345678;
+    cpu.step(bus);
+    CHECK_EQ(cpu.state().a[7], 0x1ffcu);
+    cpu.state().d[1] = 0;
+    cpu.step(bus);
+    CHECK_EQ(cpu.state().d[1], 0x12345678u);
+    CHECK_EQ(cpu.state().a[7], 0x2000u);
+}
+
+void test_burst_count() {
+    using namespace wach;
+    System s;
+    std::string error;
+    CHECK(s.reset({}, &error));
+    auto& cpu = s.master();
+    auto& bus = s.bus();
+    constexpr u32 src = addr::WRAM_L_BASE, dst = addr::VDP2_VRAM_BASE;
+    bus.write32(src + 12, 0x12345678);
+    bus.write32(dst + 16, 0xdeadbeef);
+    cpu.aot_write32(bus, 0xffffff80, src);
+    cpu.aot_write32(bus, 0xffffff84, dst);
+    cpu.aot_write32(bus, 0xffffff88, 4);
+    cpu.aot_write32(bus, 0xffffff8c, 0x5e01);
+    cpu.aot_write32(bus, 0xffffffb0, 1);
+    CHECK_EQ(bus.read32(dst + 12), 0x12345678u);
+    CHECK_EQ(bus.read32(dst + 16), 0xdeadbeefu);
+    CHECK_EQ(cpu.onchip().dar0, dst + 16);
+}
+
+void test_slot() {
+    using namespace wach;
+    Scsp chip;
+    chip.reset();
+    std::vector<u8> wave(0x80000);
+    wave[0] = 0x40; wave[1] = 0xc0;
+    chip.bind_memory(wave);
+    chip.write_m68k16(0x400, 15);
+    chip.write_m68k16(6, 2);
+    chip.write_m68k16(0x10, 0x4000);
+    chip.write_m68k16(0x16, 0xe000);
+    chip.write_m68k16(0, 0x1810);
+    CHECK_EQ(chip.read_m68k16(0), 0x810u);
+    std::int16_t pcm[6]{};
+    chip.render(pcm, 44100, 2);
+    CHECK_EQ(pcm[0], 16384);
+    CHECK_EQ(pcm[1], 0);
+    CHECK_EQ(pcm[2], -16384);
+    CHECK_EQ(pcm[3], 0);
+    CHECK_EQ(pcm[4], 0);
+    CHECK_EQ(pcm[5], 0);
+    // The driver also uses effect-only slots. Check the dry monitor fallback.
+    chip.write_m68k16(0x14, 0x0007);
+    chip.write_m68k16(0x16, 0x1f00);
+    chip.write_m68k16(0, 0x1810);
+    chip.render(pcm, 44100, 2);
+    CHECK(pcm[0] == 0 || pcm[0] == 16384);
+    CHECK_EQ(pcm[1], 16384);
+    chip.write_m68k16(0x426, 0x40);
+    chip.write_m68k16(0x41e, 0x40);
+    chip.write_m68k16(0x418, 254);
+    chip.tick_samples(2);
+    CHECK_EQ(chip.sound_irq_level(), 2);
+    chip.write_m68k16(0x422, 0x40);
+    CHECK_EQ(chip.sound_irq_level(), 0);
+}
+
+void test_save_roundtrip() {
+    using namespace wach;
+    System s;
+    std::string error;
+    CHECK(s.reset({}, &error));
+    auto& bus = s.bus();
+    constexpr u32 name = addr::WRAM_L_BASE, data = name + 128;
+    auto call = [&](u32 pc, u32 a, u32 b, u32 c) {
+        auto& cpu = s.master().state();
+        cpu.pc = pc;
+        cpu.r[4] = 0; cpu.r[5] = a; cpu.r[6] = b; cpu.r[7] = c;
+        CHECK(s.hle_bios().handle(s.master(), bus, false));
+        return cpu.r[0];
+    };
+    bus.write32(name, 0x41424300);
+    bus.write32(name + 28, 512);
+    bus.write32(data + 508, 0x12345678);
+    CHECK_EQ(call(0x390, name, data, 0), 0u);
+    CHECK(s.backup().dirty());
+    const auto path = scratch_dir() + "/wach_slot.bin";
+    CHECK(s.backup().save_file(path, &error));
+    s.backup().clear();
+    CHECK(s.backup().load_file(path, &error));
+    std::remove(path.c_str());
+    CHECK_EQ(call(0x39c, name, 1, data + 512), 1u);
+    CHECK_EQ(bus.read32(data + 540), 512u);
+    bus.write32(data + 508, 0);
+    CHECK(call(0x3a0, name, data, 0) != 0);
+    CHECK_EQ(call(0x394, name, data, 0), 0u);
+    CHECK_EQ(bus.read32(data + 508), 0x12345678u);
+    CHECK_EQ(call(0x3a0, name, data, 0), 0u);
+    CHECK_EQ(call(0x398, name, 0, 0), 0u);
+    CHECK(call(0x394, name, data, 0) != 0);
 }
 
 void test_bios_backup() {
@@ -926,6 +1037,10 @@ int main() {
     test_recomp();
     test_bus_system();
     test_bios_backup();
+    test_save_roundtrip();
+    test_slot();
+    test_burst_count();
+    test_sound_irq_register_save();
     test_video_audio();
     test_fs();
     std::filesystem::remove_all(scratch_dir(), ec);

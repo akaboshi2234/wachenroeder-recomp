@@ -303,6 +303,8 @@ bool System::reset(const SystemConfig& config, std::string* error) {
             return false;
         }
         cd_block_.set_disc(&disc_);
+        cdda_.open_cue(config_.disc_path, disc_.sector_count());
+        cd_block_.bind_audio(&cdda_);
     }
 
     if (config_.use_hle_bios) {

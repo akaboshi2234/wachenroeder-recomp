@@ -3,6 +3,7 @@
 // at the factory include site.
 #define SDL_MAIN_HANDLED
 #include "platform/sdl3_platform.hpp"
+#include "runtime/smpc.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>  // SDL_SetMainReady (not pulled in by SDL.h)
@@ -25,13 +26,18 @@ Sdl3Platform::~Sdl3Platform() { shutdown(); }
 bool Sdl3Platform::init(const PlatformConfig& config, std::string* error) {
     config_ = config;
     SDL_SetMainReady();
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         if (error != nullptr) {
             *error = sdl_error("SDL_Init failed");
         }
         return false;
     }
     sdl_initialized_ = true;
+    int gamepad_count = 0;
+    if (SDL_JoystickID* ids = SDL_GetGamepads(&gamepad_count)) {
+        if (gamepad_count > 0) pad_ = SDL_OpenGamepad(ids[0]);
+        SDL_free(ids);
+    }
 
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (config.fullscreen) {
@@ -85,6 +91,10 @@ bool Sdl3Platform::init(const PlatformConfig& config, std::string* error) {
 }
 
 void Sdl3Platform::shutdown() {
+    if (pad_) {
+        SDL_CloseGamepad(pad_);
+        pad_ = nullptr;
+    }
     if (audio_stream_ != nullptr) {
         SDL_DestroyAudioStream(audio_stream_);
         audio_stream_ = nullptr;
@@ -113,12 +123,36 @@ void Sdl3Platform::poll(InputState& input) {
     input.quit_requested = false;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT) {
+        if (event.type == SDL_EVENT_GAMEPAD_ADDED && !pad_) {
+            pad_ = SDL_OpenGamepad(event.gdevice.which);
+        } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED && pad_ &&
+                   event.gdevice.which == SDL_GetGamepadID(pad_)) {
+            SDL_CloseGamepad(pad_);
+            pad_ = nullptr;
+        } else if (event.type == SDL_EVENT_QUIT) {
             input.quit_requested = true;
         } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
             input.quit_requested = true;
         }
     }
+    input.buttons = 0;
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    auto bind = [&](SDL_Scancode key, SDL_GamepadButton button, u32 mask) {
+        if (keys[key] || (pad_ && SDL_GetGamepadButton(pad_, button))) input.buttons |= mask;
+    };
+    bind(SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START, Smpc::kPadStart);
+    bind(SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP, Smpc::kPadUp);
+    bind(SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN, Smpc::kPadDown);
+    bind(SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, Smpc::kPadLeft);
+    bind(SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, Smpc::kPadRight);
+    bind(SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_SOUTH, Smpc::kPadA);
+    bind(SDL_SCANCODE_X, SDL_GAMEPAD_BUTTON_EAST, Smpc::kPadB);
+    bind(SDL_SCANCODE_C, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Smpc::kPadC);
+    bind(SDL_SCANCODE_A, SDL_GAMEPAD_BUTTON_WEST, Smpc::kPadX);
+    bind(SDL_SCANCODE_S, SDL_GAMEPAD_BUTTON_NORTH, Smpc::kPadY);
+    bind(SDL_SCANCODE_D, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Smpc::kPadZ);
+    if (keys[SDL_SCANCODE_Q] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadL;
+    if (keys[SDL_SCANCODE_E] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadR;
 }
 
 void Sdl3Platform::present(const video::FrameBuffer& fb) {

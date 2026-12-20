@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "runtime/device.hpp"
+#include "runtime/cdda.hpp"
 #include "runtime/types.hpp"
 
 namespace wach {
@@ -45,6 +46,7 @@ public:
     // Not owned; nullptr means "no disc".
     void set_disc(DiscAccess* disc) { disc_ = disc; }
     DiscAccess* disc() const { return disc_; }
+    void bind_audio(Cdda* audio);
 
     // Called by the System scheduler once per frame for streaming playback.
     void tick();
@@ -171,6 +173,7 @@ private:
     bool read_file_sectors(u32 filternum, u32 start_fad, u32 sector_count);
 
     DiscAccess* disc_ = nullptr;
+    Cdda* audio_ = nullptr;
 
     // Registers / status.
     u16 hirq_ = 0xFFFF;

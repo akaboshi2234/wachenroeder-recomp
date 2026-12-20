@@ -18,7 +18,7 @@ bool Backup::load_file(const std::string& path, std::string* error) {
     std::vector<u8> data(kSize);
     in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
     const std::streamsize got = in.gcount();
-    if (got != static_cast<std::streamsize>(kSize)) {
+    if (got != static_cast<std::streamsize>(kSize) || in.peek() != std::char_traits<char>::eof()) {
         if (error != nullptr) {
             *error = "backup RAM image must be exactly " + std::to_string(kSize) + " bytes, got " +
                      std::to_string(got) + " bytes: " + path;
@@ -40,6 +40,7 @@ bool Backup::save_file(const std::string& path, std::string* error) const {
         return false;
     }
     out.write(reinterpret_cast<const char*>(data_.data()), static_cast<std::streamsize>(data_.size()));
+    out.close();
     if (!out) {
         if (error != nullptr) {
             *error = "failed while writing backup RAM image: " + path;

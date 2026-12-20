@@ -3,11 +3,12 @@
 // M1 brings up the 68EC000 sound CPU bootstrap: the register window is mirrored
 // from the SH-2 side, the sound RAM (512 KiB) is owned by the Bus, MIDI status
 // and the three SCSP timers are modelled so SOUND.HED can initialise and talk
-// to the main program through its sound RAM command queue. Waveform synthesis,
-// DSP effects, DMAC and CD-DA mixing remain TODO(M3).
+// to the main program through its sound RAM command queue. Basic PCM slots
+// are mixed per frame; DSP effects, envelopes and DMAC are not modelled.
 #pragma once
 
 #include <functional>
+#include <array>
 #include <span>
 
 #include "runtime/device.hpp"
@@ -34,6 +35,7 @@ public:
     // once per NTSC scanline so timer A/B/C pending flags stay deterministic.
     void tick_scanline();
     void tick_samples(u32 samples);
+    void render(std::span<std::int16_t> output, u32 rate, u32 channels);
 
     // Sound CPU interrupt line level (0..7) for the 68EC000.
     int sound_irq_level() const { return sound_irq_level_; }
@@ -55,10 +57,12 @@ private:
 
     void sound_interrupt(u32 id);
     void main_interrupt(u32 id);
-    void trigger_sound_interrupt(u32 id);
+    void refresh_irq();
     void tick_timer(u32& count, u8 step, u32 threshold, u32 bit, u32 samples);
 
     RegisterFile regs_{addr::SCSP_REG_BYTES};
+    struct Voice { bool keyed = false; double phase = 0; };
+    std::array<Voice, 32> voices_{};
     std::span<u8> sound_ram_;
 
     // Control registers (offset 0x400..0x43F on both buses).

@@ -460,20 +460,13 @@ void Sh2::run_dma(Bus& bus, int channel) {
         case 0: unit = 1; break;
         case 1: unit = 2; break;
         case 2: unit = 4; break;
-        case 3: unit = 16; break;  // 4 longwords per transfer
+        case 3: unit = 4; break;  // burst: TCR still counts longwords
     }
     src_step *= static_cast<s32>(std::min(unit, 4u));
     dst_step *= static_cast<s32>(std::min(unit, 4u));
     u32 remaining = tcr;
     while (remaining != 0 && (remaining & 0xFFFFFFu) != 0) {
-        if (size_code == 3) {
-            for (int i = 0; i < 4; ++i) {
-                write32(bus, dar, read32(bus, sar));
-                sar += static_cast<u32>(src_step);
-                dar += static_cast<u32>(dst_step);
-            }
-            --remaining;
-        } else if (size_code == 2) {
+        if (size_code >= 2) {
             write32(bus, dar, read32(bus, sar));
             sar += static_cast<u32>(src_step);
             dar += static_cast<u32>(dst_step);

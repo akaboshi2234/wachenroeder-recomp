@@ -914,7 +914,8 @@ u32 M68k::do_movem(u32 opcode, Bus& bus, bool to_memory) {
             const u32 original_base = state_.a[base_reg];
             u32 addr = state_.a[base_reg];
             for (i32 i = 15; i >= 0; --i) {
-                if ((mask & (1u << static_cast<u32>(i))) == 0u) {
+                // Predecrement MOVEM encodes A7 in bit 0 and D0 in bit 15.
+                if ((mask & (1u << static_cast<u32>(15 - i))) == 0u) {
                     continue;
                 }
                 addr -= step;

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -58,7 +60,7 @@ void print_usage(std::ostream& out) {
            "Wachenroeder Recomp - static recompilation and preservation project (Sega Saturn, GS-9183).\n"
            "M1 bring-up: with a disc image the runtime boots the IP.BIN stub using an HLE IPL work\n"
            "area and executes SH-2 code in the interpreter fallback (dual CPU, SCU/SMPC, partial CD\n"
-           "block). VDP1/VDP2 rendering, CD commands and audio are not implemented yet. Without a\n"
+           "block). VDP rendering, audio and backup services are partial. Without a\n"
            "disc it validates configuration and runs deterministic M0 stub frames. Bring your own\n"
            "legally obtained disc dump (convert CHD to a cooked .iso with tools/disc/cook_track1.py).\n"
            "\n"
@@ -601,8 +603,39 @@ int run(int argc, char** argv) {
     // Per-frame stereo audio quantum at 60 Hz (exact sample count is M3 timing work).
     const u32 audio_frames_per_video_frame = std::max<u32>(1u, cfg.sample_rate / 60u);
     std::vector<std::int16_t> audio_out(static_cast<std::size_t>(audio_frames_per_video_frame) * cfg.channels, 0);
-    const std::span<const std::int16_t> no_audio_source;
+    auto pcm = audio_out, cd_pcm = audio_out;
+    u64 audible_frames = 0;
 
+    struct Press { u64 first, last; u32 mask; };
+    std::vector<Press> replay;
+    if (const char* script = std::getenv("WACH_PAD_SCRIPT")) {
+        std::istringstream rows(script);
+        std::string row;
+        while (std::getline(rows, row, ',')) {
+            std::istringstream fields(row);
+            Press p{};
+            char extra;
+            if (!(fields >> p.first >> p.last >> p.mask) || fields >> extra ||
+                !p.first || p.last < p.first || p.mask > 8191) {
+                platform_backend->shutdown();
+                return error_config("WACH_PAD_SCRIPT expects comma-separated first last mask triples");
+            }
+            replay.push_back(p);
+        }
+    }
+    const std::filesystem::path save_dir = fs::resolve_path(config_dir, cfg.saves_dir_rel);
+    const auto save_path = save_dir / cfg.backup_ram_file;
+    std::error_code io;
+    if (!disc_path.empty()) {
+        if (cfg.backup_ram_file.empty() || save_path.filename() != cfg.backup_ram_file ||
+            cfg.backup_ram_file == "." || cfg.backup_ram_file == "..") return error_config("invalid backup filename");
+        std::filesystem::create_directories(save_dir, io);
+        if (io) return error_config(io.message());
+        if (std::filesystem::exists(save_path, io)) {
+            if (!system.backup().load_file(save_path.string(), &system_error)) return error_config(system_error);
+        } else if (io) return error_config(io.message());
+        else system.backup().clear();
+    }
     u64 frames_rendered = 0;
     platform::InputState input;
     while (true) {
@@ -613,11 +646,27 @@ int run(int argc, char** argv) {
         if (max_frames > 0 && frames_rendered >= max_frames) {
             break;
         }
+        u32 buttons = input.buttons;
+        for (const auto& p : replay) {
+            if (frames_rendered >= p.first - 1 && frames_rendered < p.last) buttons |= p.mask;
+        }
+        system.smpc().set_pad1(static_cast<u16>(buttons));
         system.run_frame();
+        if (!disc_path.empty() && system.backup().dirty()) {
+            const auto staging = save_path.string() + ".pending";
+            if (!std::filesystem::create_directory(staging, io)) return error_runtime("cannot stage save: " + staging);
+            const auto tmp = std::filesystem::path(staging) / "image";
+            if (!system.backup().save_file(tmp.string(), &system_error)) return error_runtime(system_error);
+            std::filesystem::rename(tmp, save_path, io);
+            if (io) return error_runtime("cannot replace save: " + io.message());
+            std::filesystem::remove(staging, io);
+            system.backup().clear_dirty();
+        }
         platform_backend->present(system.framebuffer());
-        // M0 audio sources are silent; running them through the mixer keeps the
-        // output path and timing quantum exercised from day one.
-        (void)mixer.mix(audio_out, no_audio_source, no_audio_source);
+        system.scsp().render(pcm, cfg.sample_rate, cfg.channels);
+        system.cdda().render(cd_pcm, cfg.sample_rate, cfg.channels);
+        (void)mixer.mix(audio_out, pcm, cd_pcm);
+        if (std::any_of(audio_out.begin(), audio_out.end(), [](auto v){ return v != 0; })) ++audible_frames;
         platform_backend->push_audio(audio_out);
         ++frames_rendered;
         if (trace_writer.has_value()) {
@@ -730,12 +779,12 @@ int run(int argc, char** argv) {
     }
     report << "video       : " << cfg.width << 'x' << cfg.height
            << (cfg.integer_scale ? " (integer scaling)" : " (linear scaling)") << '\n';
-    report << "audio       : " << format_volume_line(cfg) << '\n';
+    report << "audio       : " << format_volume_line(cfg) << ", nonzero frames=" << audible_frames << '\n';
     report << "enhancements: " << join_enabled_enhancements(cfg.enhancements) << '\n';
     if (system.booted()) {
         report << "frames      : " << frames_rendered << " Saturn frame(s) executed"
                << (max_frames == 0 ? " (interactive, no limit)" : "")
-               << " (263 scanlines each; VDP output not rendered yet)\n";
+               << " (263 scanlines each; VDP1/VDP2 software output)\n";
     } else {
         report << "frames      : " << frames_rendered << " stub frame(s) rendered"
                << (max_frames == 0 ? " (interactive, no limit)" : "") << "; no Saturn code executed\n";

@@ -1,6 +1,7 @@
 #include "runtime/hle_bios.hpp"
 
 #include "runtime/bus.hpp"
+#include "runtime/bup_store.hpp"
 #include "runtime/scu.hpp"
 #include "runtime/sh2.hpp"
 #include "runtime/smpc.hpp"
@@ -350,45 +351,19 @@ bool HleBios::handle(Sh2& cpu, Bus& bus, bool is_slave) {
                         r[0] = 0;
                         break;
                     case kPcBupEntryFirst + 0x08u:  // Format
+                        if (r[4] != 0) { r[0] = 1; break; }
                         for (u32 a = 0; a < addr::BACKUP_SIZE; a += 4u) {
                             write32(bus, addr::BACKUP_BASE + a, 0);
                         }
                         r[0] = 0;
                         break;
-                    case kPcBupEntryFirst + 0x0Cu: {  // Status
-                        if (r[4] != 0u) {
-                            r[0] = 1;
-                            break;
-                        }
-                        constexpr u32 kSize = 0x8000u;
-                        constexpr u32 kBlock = 0x40u;
-                        constexpr u32 kBlocks = kSize / kBlock;
-                        // Blocks 0 and 1 hold the directory header; treat the
-                        // remaining blocks as free unless a save header marks
-                        // them used (directory format TODO(re) for M3).
-                        u32 free_blocks = kBlocks - 2u;
-                        for (u32 i = 0; i < kBlocks; ++i) {
-                            const u32 off = addr::BACKUP_BASE + i * kBlock * 2u + 1u;
-                            const u8 marker = bus.read8(off);
-                            if ((marker & 0x80u) != 0u && i >= 2u) {
-                                --free_blocks;
-                            }
-                        }
-                        const u32 free_bytes = (kBlock - 6u) * free_blocks - 30u;
-                        const u32 need = r[5];
-                        const u32 after = free_bytes > need ? free_bytes - need : 0u;
-                        write32(bus, r[6] + 0x00u, kSize);
-                        write32(bus, r[6] + 0x04u, kBlocks);
-                        write32(bus, r[6] + 0x08u, kBlock);
-                        write32(bus, r[6] + 0x0Cu, free_bytes);
-                        write32(bus, r[6] + 0x10u, free_blocks);
-                        write32(bus, r[6] + 0x14u, after / kBlock);
-                        r[0] = 0;
-                        break;
-                    }
+                    case kPcBupEntryFirst + 0x0Cu:  // Status
+                    case kPcBupEntryFirst + 0x10u:  // Write
+                    case kPcBupEntryFirst + 0x14u:  // Read
+                    case kPcBupEntryFirst + 0x18u:  // Delete
                     case kPcBupEntryFirst + 0x1Cu:  // Directory
-                        // Empty (or unformatted) backup RAM has no entries.
-                        r[0] = 0;
+                    case kPcBupEntryFirst + 0x20u:  // Verify
+                        r[0] = bup_store(bus, pc - kPcBupEntryFirst, r[4], r[5], r[6], r[7]);
                         break;
                     case kPcBupEntryFirst + 0x24u: {  // GetDate
                         const u32 date = r[4];

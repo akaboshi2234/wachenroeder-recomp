@@ -156,6 +156,12 @@ if(WACH_BUILD_TESTS)
     target_compile_definitions(wach_selftest PRIVATE WACH_TEST_SOURCE_DIR="${WACH_TEST_SOURCE_DIR}")
     wach_apply_warnings(wach_selftest)
     add_test(NAME wach_selftest COMMAND wach_selftest)
+    if(WACH_SDL3_AVAILABLE)
+        add_executable(wach_pad_test tests/pad_sdl.cpp)
+        target_link_libraries(wach_pad_test PRIVATE wach_platform_sdl3 SDL3::SDL3)
+        add_test(NAME wach_pad_test COMMAND wach_pad_test)
+        set_tests_properties(wach_pad_test PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_AUDIO_DRIVER=dummy")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

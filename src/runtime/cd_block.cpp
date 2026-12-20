@@ -576,7 +576,30 @@ bool CdBlock::read_file_sectors(u32 filternum, u32 start_fad, u32 sector_count) 
     return any || sector_count == 0u;
 }
 
+void CdBlock::bind_audio(Cdda* audio) {
+    audio_ = audio;
+    toc_.fill(0xffffffff);
+    toc_[0] = 0x41000000 | kFadOffset;
+    toc_[99] = toc_[100] = 0x41010000;
+    toc_[101] = 0x41000000 | (kFadOffset + (disc_ ? disc_->sector_count() : 0));
+    if (!audio_) return;
+    for (const auto& t : audio_->tracks()) {
+        if (t.number < 2 || t.number > 99) continue;
+        toc_[t.number - 1] = 0x01000000 | (t.start_lba + kFadOffset);
+        toc_[100] = 0x01000000 | (static_cast<u32>(t.number) << 16);
+        toc_[101] = 0x01000000 | (t.start_lba + kFadOffset + t.frames);
+    }
+}
+
 void CdBlock::tick() {
+    if (play_type_ == 3 && audio_) {
+        if (audio_->playing()) fad_ = play_fad_ + audio_->position_frames();
+        else {
+            status_ = kStatPause;
+            play_type_ = 0;
+            hirq_ |= kHirqPend;
+        }
+    }
     // One scheduler tick corresponds to a periodic CD report. While PLAY is
     // active the sector range is delivered to the configured output selector
     // (selector routing for PlayDisc, file selector for ReadFile). Delivering
@@ -792,6 +815,29 @@ void CdBlock::cmd_play_disc() {
     const u32 start = ((static_cast<u32>(cr1_) & 0xFFu) << 16) | cr2_;
     const u32 end = ((static_cast<u32>(cr3_) & 0xFFu) << 16) | cr4_;
     const u32 mode = cr3_ >> 8;
+    if (audio_) {
+        audio_->stop();
+        for (const auto& t : audio_->tracks()) {
+            const u32 first = t.start_lba + kFadOffset;
+            const u32 target = (start & 0x800000) ? start & 0xfffff :
+                               ((start >> 8) == t.number ? first : 0);
+            if (target < first || target >= first + t.frames) continue;
+            const u32 length = (end & 0x800000) ? end & 0xfffff : 0;
+            if (!audio_->play(t.number, (mode & 15) == 15, target - first, length)) break;
+            track_ = t.number;
+            ctrladdr_ = 1;
+            play_fad_ = first;
+            fad_ = target;
+            play_type_ = 3;
+            file_read_active_ = false;
+            status_ = kStatPlay;
+            do_cd_report(status_);
+            hirq_ |= kHirqCmok;
+            return;
+        }
+    }
+    ctrladdr_ = 0x41;
+    track_ = 1;
     if (start != 0xFFFFFFu && (start & 0x800000u) != 0u) {
         play_fad_ = start & 0xFFFFFu;
         if ((mode & 0x80u) == 0u) {
@@ -822,13 +868,15 @@ void CdBlock::cmd_play_disc() {
 }
 
 void CdBlock::cmd_seek_disc() {
+    if (audio_) audio_->stop();
+    play_type_ = 0;
     u32 target = 0;
     const u32 track = cr2_ >> 8;
     const bool fad_mode = (cr1_ & 0x80u) != 0u;
     if (fad_mode) {
         target = ((static_cast<u32>(cr1_) & 0x7Fu) << 16) | cr2_;
     } else {
-        target = kFadOffset + (track > 0u ? (track - 1u) * 0u : 0u);
+        target = track && track <= 99 && toc_[track-1] != 0xffffffff ? toc_[track-1] & 0xffffff : kFadOffset;
     }
     fad_ = target;
     status_ = kStatPause;
@@ -1316,6 +1364,9 @@ void CdBlock::cmd_get_file_info() {
 }
 
 void CdBlock::cmd_read_file() {
+    if (audio_) audio_->stop();
+    ctrladdr_ = 0x41;
+    track_ = 1;
     const u32 offset = ((static_cast<u32>(cr1_) & 0xFFu) << 8) | cr2_;
     const u32 filternum = cr3_ >> 8;
     const u32 fid = ((static_cast<u32>(cr3_) & 0xFFu) << 8) | cr4_;

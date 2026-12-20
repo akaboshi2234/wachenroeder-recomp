@@ -28,7 +28,7 @@ struct PlatformConfig {
 
 struct InputState {
     bool quit_requested = false;
-    // TODO(M3): map these to the Saturn digital pad / 3D control pad (SMPC INTBACK).
+    // Active-high Smpc::PadButton bits, converted to active-low by INTBACK.
     u32 buttons = 0;
 };
 

@@ -11,6 +11,7 @@
 #include "platform/platform.hpp"
 
 struct SDL_Window;
+struct SDL_Gamepad;
 struct SDL_Renderer;
 struct SDL_Texture;
 struct SDL_AudioStream;
@@ -36,6 +37,7 @@ public:
 
 private:
     PlatformConfig config_;
+    SDL_Gamepad* pad_ = nullptr;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* texture_ = nullptr;

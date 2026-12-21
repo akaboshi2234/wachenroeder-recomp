@@ -18,9 +18,10 @@
 #include "app/module.hpp"
 #include "app/portable.hpp"
 #include "app/toml_lite.hpp"
+// launcher_core.hpp is SDL-free (config model shared with headless --play).
+#include "app/launcher_core.hpp"
 #ifdef WACH_HAVE_SDL3
 #include "app/launcher.hpp"
-#include "app/launcher_core.hpp"
 #endif
 #include <chrono>
 #include <thread>

@@ -80,7 +80,8 @@ jobs:
       matrix:
         include:
           - toolchain: msvc
-          - toolchain: clang-cl
+    # clang-cl is disabled: the runner's MSVC STL (VS 2026) requires Clang >= 22,
+    # which the choco LLVM package does not provide yet (STL1000 static assert).
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -137,7 +138,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libpulse-dev libdbus-1-dev \
             libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxfixes-dev libxss-dev
+            libxfixes-dev libxss-dev libxtst-dev
 
       - name: Build SDL3 3.4.22
         run: |
@@ -199,7 +200,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build "$env:RUNNER_TEMP\sdl-build"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --install "$env:RUNNER_TEMP\sdl-install"
+          cmake --install "$env:RUNNER_TEMP\sdl-build"
 
       - name: Configure portable preset
         run: cmake --preset portable-windows -DWACH_ENABLE_SDL3=ON -DWACH_WARNINGS_AS_ERRORS=ON "-DSDL3_DIR=$env:RUNNER_TEMP\sdl-install\lib\cmake\SDL3"

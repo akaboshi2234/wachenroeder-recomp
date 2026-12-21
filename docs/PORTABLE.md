@@ -5,21 +5,26 @@ This package contains **no game files**. It is the Bring Your Own Assets
 it at your own legally owned copy of *Wachenröder* (Sega Saturn, serial
 **GS-9183**), and it prepares everything locally on your machine.
 
-The package holds only the `WachRecomp` launcher/runtime, configuration, empty
-external string tables, the runtime headers needed to compile recompiled
+The package holds only the `WachRecomp` launcher/runtime, configuration,
+locale tables (including an experimental pt-BR draft), the runtime headers needed to compile recompiled
 blocks, and documentation. Disc images, extracted executables, generated C++
 blocks, compiled modules and saves always live in your private data directory
 and must never be redistributed.
 
+Open **WachRecomp** and choose **Jogar** to prepare the disc. **Idioma → Idioma do jogo**
+selects game text separately from the launcher UI. Portuguese coverage is partial;
+unmatched dialogue, images and videos may remain Japanese. No English script is supplied.
+
 ## Requirements
 
-- **Linux x86-64:** SDL3 ≥ 3.2 runtime library (`libsdl3`) unless the package
+- **Linux x86-64:** SDL3 3.4.22 runtime recommended (`libSDL3.so.0`) unless the package
   was built headless (`-DWACH_ENABLE_SDL3=OFF`). To build recompiled blocks on
   first run: a C++20 compiler (`g++`/`clang++` from `PATH`, or `WACH_CXX`/`CXX`),
   **or** a Linux Zig binary placed at `tools/zig/zig` (with its `lib/`
   directory) in the package folder. Bundled Zig takes precedence over the
   system compiler.
-- **Windows x64:** the package includes `WachRecomp.lib` (the executable's
+- **Windows x64:** v0.1 links SDL3 statically. Use the x64 VS developer environment for first run.
+  The package includes `WachRecomp.lib` (the executable's
   import library). Compiling `wachblocks.dll` requires MSVC Build Tools
   (`cl.exe`) or `clang-cl` on the environment — or Zig at `tools/zig/zig.exe`
   when the executable was built with the GNU/clang ABI. The Windows portable
@@ -29,6 +34,8 @@ and must never be redistributed.
   and cooked ISO dumps need no extra tools.
 - About 1 GB of free space for the cooked Track 1 image, extracted boot
   executable, generated block sources and compiled module.
+
+The release does not bundle a compiler or `chdman`. Use a full disc with audio tracks for the music library.
 
 ## Prepare (first run)
 

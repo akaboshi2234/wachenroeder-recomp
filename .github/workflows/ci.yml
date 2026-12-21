@@ -5,6 +5,11 @@ on:
     branches: [main, auto/dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      attach_tag:
+        description: Existing release tag to attach both portable packages to (optional; normally empty)
+        required: false
+        default: ''
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -130,10 +135,23 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build
+          sudo apt-get install -y ninja-build libasound2-dev libpulse-dev libdbus-1-dev \
+            libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev
+
+      - name: Build SDL3 3.4.22
+        run: |
+          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/SDL"
+          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl-install"
+          cmake --build "$RUNNER_TEMP/sdl-build"
+          cmake --install "$RUNNER_TEMP/sdl-build"
 
       - name: Configure portable preset
-        run: cmake --preset portable-linux -DWACH_ENABLE_SDL3=OFF -DWACH_WARNINGS_AS_ERRORS=ON
+        run: >-
+          cmake --preset portable-linux -DWACH_ENABLE_SDL3=ON -DWACH_WARNINGS_AS_ERRORS=ON
+          -DSDL3_DIR="$RUNNER_TEMP/sdl-install/lib/cmake/SDL3"
 
       - name: Build
         run: cmake --build --preset portable-linux
@@ -146,6 +164,13 @@ jobs:
 
       - name: Python tooling tests
         run: python3 -m unittest discover -s tools/tests -v
+
+      - name: Upload Linux portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wachenroeder-Recomp-Linux-x64
+          path: build-portable/Wachenroeder-Recomp-Linux-x64.tar.gz
+          if-no-files-found: error
 
   portable-windows:
     name: Windows portable BYOA build
@@ -166,8 +191,18 @@ jobs:
             choco install ninja --no-progress -y
           }
 
+      - name: Build SDL3 3.4.22
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git "$env:RUNNER_TEMP\SDL"
+          cmake -S "$env:RUNNER_TEMP\SDL" -B "$env:RUNNER_TEMP\sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$env:RUNNER_TEMP\sdl-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "$env:RUNNER_TEMP\sdl-build"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install "$env:RUNNER_TEMP\sdl-install"
+
       - name: Configure portable preset
-        run: cmake --preset portable-windows -DWACH_ENABLE_SDL3=OFF -DWACH_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset portable-windows -DWACH_ENABLE_SDL3=ON -DWACH_WARNINGS_AS_ERRORS=ON "-DSDL3_DIR=$env:RUNNER_TEMP\sdl-install\lib\cmake\SDL3"
 
       - name: Build
         run: cmake --build --preset portable-windows
@@ -177,3 +212,27 @@ jobs:
 
       - name: Stage and verify asset-free package
         run: python scripts/package-portable.py --build build-portable --platform windows
+
+      - name: Upload Windows portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wachenroeder-Recomp-Windows-x64
+          path: build-portable/Wachenroeder-Recomp-Windows-x64.zip
+          if-no-files-found: error
+
+  attach-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.attach_tag != ''
+    needs: [portable-linux, portable-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download both packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.attach_tag }}" dist/*.tar.gz dist/*.zip --repo "${{ github.repository }}" --clobber

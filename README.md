@@ -3,14 +3,10 @@
 A static recompilation and preservation project for **Wachenröder** (Sega Saturn, 1998, SEGA / TNS, serial **GS-9183**, NTSC-J).
 
 - **Language / toolchain:** C++20, CMake ≥ 3.24 + Ninja, Python 3.10+ tooling, optional SDL3 front-end.
-- **Status:** **v0.0.1 — M1 bring-up preview.** The clean-room HLE IPL work area boots the user's disc
-  through the dual SH-2 interpreter and the CD block/GFS protocol; the VDP1 rasteriser and VDP2 compositor
-  render the title screen (NBG0–NBG3 tile/bitmap planes, priority resolution, windows, VDP1 sprite overlay),
-  SMPC `INTBACK` reports a standard digital pad, and the 68EC000 runs the `SOUND.HED` driver. A first
-  static-recompilation pipeline (`tools/recomp/discover.py`, `lift.py`) emits local C++ blocks from the
-  user's own `0;1` image for the budget-aware AOT dispatcher; per-instruction equivalence verification,
-  audio synthesis, launcher automation and localization integration remain in progress. No game assets are
-  included.
+- **Status: [v0.1 — playable preview for Windows and Linux x64](https://github.com/akaboshi2234/wachenroeder-recomp/releases/tag/v0.1).**
+  Boot and title blocks are compiled locally and checked against the interpreter (M2).
+  You can leave the title screen and play through early story scenes (M3).
+  Full campaign and battle progression are unverified; graphics and in-game audio are incomplete.
 - **Faithfulness first.** Visual/audio enhancements and extra languages are opt-in and off by default.
 
 > [!IMPORTANT]
@@ -20,6 +16,20 @@ A static recompilation and preservation project for **Wachenröder** (Sega Satur
 > choose. Never commit dumps or extracted assets — `.gitignore` blocks the common patterns.
 
 ---
+
+## What's new in v0.1
+
+Extract the archive, open **WachRecomp** and select **Jogar** to prepare your own disc.
+First run needs a C++20 compiler, plus `chdman` for CHD. See the [platform requirements](docs/PORTABLE.md).
+
+- The [launcher](docs/LAUNCHER.md) uses art and [music](docs/music.md) from your own disc.
+- Configure language, display scaling, keyboard and controller bindings. Hold F3 to speed up or F2 to rewind when enabled.
+- [Save slots](docs/SAVES.md) include previews, automatic checkpoints and recovery.
+- **Experimental Brazilian Portuguese:** choose **Idioma → Idioma do jogo → pt-BR**. The draft covers
+  some dialogue and menus with accented Latin glyphs. Unrecognized text stays in Japanese.
+  [Coverage](docs/GAME_TEXT.md) is incomplete; the interface language is independent.
+
+See [playability limits](docs/m3-linux.md), [verification notes](docs/re-notes.md) and [roadmap](docs/roadmap.md).
 
 ## 1. What was found in the workspace (Step 1 inspection)
 
@@ -45,8 +55,8 @@ audio-area placeholders that point into the audio tracks and are never read or h
   audio archives, `SOUND.HED`, the `.BIN` sound archives, and the Japanese `.TXT` files are untouched.
 - `0;1` has 1,210 differing bytes in mostly small ranges (translation hook/font/text patches); the compressed
   archives were rebuilt with small size deltas (all changed files together: 8,971,602 → 8,946,895 bytes).
-- PAC/PS archives begin with a big-endian count + 32-bit offset table followed by compressed sub-blocks; the
-  **sub-block compression is unidentified** (`TODO(re)`), and no plaintext English script is present.
+- For supported PAC/PS containers the first big-endian offset gives the table size.
+  `tools/i18n/extract_pac.py` decodes supported scripts locally; never publish the resulting reference tables.
 
 Full details, method, and caveats: [`docs/translation-format.md`](docs/translation-format.md).
 The t148 disc is treated strictly as a **read-only external reference** for cross-checking our own

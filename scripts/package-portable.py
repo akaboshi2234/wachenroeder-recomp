@@ -86,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     for header in RUNTIME_HEADERS:
         add(REPO / "src" / "runtime" / header, f"include/runtime/{header}")
     add(REPO / "docs" / "PORTABLE.md", "README.md")
+    add(REPO / "third_party/imgui/LICENSE.txt", "licenses/ImGui.txt")
     if args.platform == "windows":
         implib = build / "WachRecomp.lib"
         if not implib.is_file():

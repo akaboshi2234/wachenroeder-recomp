@@ -1123,7 +1123,11 @@ void test_sh2_lift_and_portable() {
 #else
     CHECK_EQ(module, std::string("libwachblocks.so"));
 #endif
+#ifdef _WIN32
+    CHECK_EQ(app::portable::resolve_data_dir("C:/tmp/wach-data"), std::string("C:/tmp/wach-data"));
+#else
     CHECK_EQ(app::portable::resolve_data_dir("/tmp/wach-data"), std::string("/tmp/wach-data"));
+#endif
     CHECK(!app::portable::is_complete(scratch_dir() + "/no-such-data-dir"));
 }
 

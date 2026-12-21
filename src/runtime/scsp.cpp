@@ -18,7 +18,7 @@ constexpr u32 kTimerThreshold = 0xFF00u;
 Scsp::Scsp() = default;
 
 void Scsp::render(std::span<std::int16_t> out, u32 rate, u32 channels) {
-    std::fill(out.begin(), out.end(), 0);
+    std::fill(out.begin(), out.end(), std::int16_t{0});
     if (!rate || (channels != 1 && channels != 2) || sound_ram_.size() < 0x80000) return;
     std::vector<double> mix(out.size());
     for (u32 i = 0; i < voices_.size(); ++i) {

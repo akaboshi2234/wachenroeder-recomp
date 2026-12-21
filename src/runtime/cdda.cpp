@@ -94,7 +94,7 @@ void Cdda::open_cue(const std::string& path, u32 lba) {
 }
 
 void Cdda::render(std::span<std::int16_t> out, u32 rate, u32 channels) {
-    std::fill(out.begin(), out.end(), 0);
+    std::fill(out.begin(), out.end(), std::int16_t{0});
     if (!playing_ || !rate || (channels != 1 && channels != 2)) return;
     u32 gap = 0;
     for (const auto& t : tracks_) if (t.number == current_track_) gap = t.pregap;

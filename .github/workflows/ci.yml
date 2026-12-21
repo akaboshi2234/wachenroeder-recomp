@@ -129,30 +129,45 @@ jobs:
   portable-linux:
     name: Linux portable BYOA build
     runs-on: ubuntu-latest
+    # Build inside Ubuntu 22.04 (glibc 2.35) so the published launcher never
+    # requires a newer glibc than the release baseline, independent of the
+    # hosted runner image (see issue: GLIBC_2.43 broke SteamOS/Debian 13).
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install build tools (Ubuntu 22.04 glibc 2.35 baseline)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libpulse-dev libdbus-1-dev \
-            libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
-            libxfixes-dev libxss-dev libxtst-dev
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential binutils ca-certificates git ninja-build pkg-config python3 python3-pip \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev libx11-dev libxext-dev \
+            libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev
+          # CMakePresets v6 needs CMake >= 3.25; Ubuntu 22.04 ships 3.22.
+          python3 -m pip install --no-cache-dir "cmake==3.31.6"
+          getconf GNU_LIBC_VERSION
+          cmake --version | head -1
 
-      - name: Build SDL3 3.4.22
+      - name: Build SDL3 3.4.22 (static, on the same glibc baseline)
         run: |
-          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/SDL"
-          cmake -S "$RUNNER_TEMP/SDL" -B "$RUNNER_TEMP/sdl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          cmake -S /tmp/SDL -B /tmp/sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl-install"
-          cmake --build "$RUNNER_TEMP/sdl-build"
-          cmake --install "$RUNNER_TEMP/sdl-build"
+            -DCMAKE_INSTALL_PREFIX=/tmp/sdl-install
+          cmake --build /tmp/sdl-build --parallel 4
+          cmake --install /tmp/sdl-build
 
       - name: Configure portable preset
         run: >-
           cmake --preset portable-linux -DWACH_ENABLE_SDL3=ON -DWACH_WARNINGS_AS_ERRORS=ON
-          -DSDL3_DIR="$RUNNER_TEMP/sdl-install/lib/cmake/SDL3"
+          -DSDL3_DIR=/tmp/sdl-install/lib/cmake/SDL3
 
       - name: Build
         run: cmake --build --preset portable-linux
@@ -162,6 +177,25 @@ jobs:
 
       - name: Stage and verify asset-free package
         run: python3 scripts/package-portable.py --build build-portable --platform linux
+
+      - name: Check GLIBC / shared libraries in the packaged launcher
+        run: |
+          mkdir -p /tmp/unpacked
+          tar -xzf build-portable/Wachenroeder-Recomp-Linux-x64.tar.gz -C /tmp/unpacked
+          python3 scripts/check-linux-abi.py /tmp/unpacked/Wachenroeder-Recomp-Linux-x64/WachRecomp
+
+      - name: Smoke test packaged launcher without a game disc
+        run: |
+          cd /tmp/unpacked/Wachenroeder-Recomp-Linux-x64
+          test -s README.md
+          test -s include/runtime/recomp.hpp
+          status=0
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./WachRecomp --prepare --disc "$PWD/README.md" \
+            --data /tmp/smoke-data > /tmp/smoke.log 2>&1 || status=$?
+          cat /tmp/smoke.log
+          test "$status" = 2
+          grep -q '^wrong-input game ' /tmp/smoke.log
+          ./WachRecomp --version
 
       - name: Python tooling tests
         run: python3 -m unittest discover -s tools/tests -v
@@ -228,11 +262,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout (ABI check script)
+        uses: actions/checkout@v4
+
       - name: Download both packages
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Re-verify the Linux package GLIBC baseline before publishing
+        run: |
+          mkdir -p /tmp/release-check
+          tar -xzf dist/Wachenroeder-Recomp-Linux-x64.tar.gz -C /tmp/release-check
+          python3 scripts/check-linux-abi.py /tmp/release-check/Wachenroeder-Recomp-Linux-x64/WachRecomp
+
       - name: Attach to release
         env:
           GH_TOKEN: ${{ github.token }}

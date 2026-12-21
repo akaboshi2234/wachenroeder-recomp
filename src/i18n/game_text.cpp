@@ -8,7 +8,9 @@ using Frame = video::FrameBuffer;
 using Bytes = std::span<const u8>;
 using Text = std::string_view;
 constexpr u32 gold = 0xfffbd486, white = 0xfffff8e8, panel = 0xff101821;
-constexpr PixelFont font{};
+// Non-constexpr: GCC 11 (Ubuntu 22.04) rejects a constexpr object whose class
+// has a virtual base before the implicit destructor is defined.
+const PixelFont font{};
 
 u32 word(Bytes b, size_t i) { return (u32(b[i]) << 8) | b[i + 1]; }
 u32 pointer(Bytes b, size_t i) { return (word(b, i) << 16) | word(b, i + 2); }

@@ -26,7 +26,14 @@ Allow about 1 GB of free space during the first setup. Your disc stays where you
 - **Languages:** localized launcher; the game runs in Japanese with an experimental Brazilian Portuguese draft (**Idioma → Idioma do jogo → pt-BR**; coverage is partial and unmatched text stays Japanese).
 - **Automatic upgrades** of previously prepared data.
 
-⚠️ **v0.1 is an early preview.** You can leave the title screen and play through the early story scenes; the full campaign, battles, graphics and audio are still being worked on. Details in [playability limits](docs/m3-linux.md) and the [roadmap](docs/roadmap.md).
+## What's not playable yet
+
+- **The full game** — you can leave the title screen and see the opening story scenes, but the campaign doesn't run to the end.
+- **Battles / tactical combat** — not playable yet.
+- **Some graphics and audio** — a few transitions show text partially revealed, and some sounds/music are missing or incomplete.
+- **Translation** — the pt-BR draft is partial; unmatched text stays in Japanese.
+
+v0.1 is an early preview. Details in [playability limits](docs/m3-linux.md) and the [roadmap](docs/roadmap.md).
 
 ## More
 

@@ -76,13 +76,14 @@ int main() {
     // A future format version with a valid checksum is rejected, not misread.
     CHECK(store.save(2));
     {
+        const std::string save_file = wach::fs::utf8_from_path(slot / "current.lstr");
         std::vector<wach::u8> bytes;
-        CHECK(wach::fs::read_binary_file(slot / "current.lstr", bytes));
+        CHECK(wach::fs::read_binary_file(save_file, bytes));
         CHECK(bytes.size() > 64);
         bytes[15] = static_cast<wach::u8>(saves::format_version + 1);
         const wach::u64 sum = wach::verify::fnv1a64(std::span<const wach::u8>(bytes).subspan(8));
         for (int i = 0; i < 8; ++i) bytes[static_cast<std::size_t>(i)] = static_cast<wach::u8>((sum >> (i * 8)) & 0xFFu);
-        CHECK(wach::fs::write_binary_file(slot / "current.lstr", bytes));
+        CHECK(wach::fs::write_binary_file(save_file, bytes));
         CHECK(!store.load(2));
         CHECK(s.frame() == 2);  // rejected file leaves the running machine unchanged
     }

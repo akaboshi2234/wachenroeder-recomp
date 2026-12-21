@@ -50,14 +50,14 @@ is not disc evidence. No chapter manifest, replay or unlock logic was added.
 | Item | Status | Notes |
 |---|---|---|
 | ISO9660 | Observed | 475 root entries, flat directory (471 data files + 4 `CDDA*` audio-area placeholders; between the discs: 301 identical data files, 170 changed data files, 4 audio-area references); PVD LBA 16, root LBA 20 len 22,528. Track 1 = 189,337 frames (orig) / 189,340 (t148). |
-| PAC/PS container header | Observed | Big-endian u32 count followed by u32 offsets (e.g. `MEM01.PAC` 0x30 = 48 entries; `TITLE.PAC` 24; `BACKUP.PAC` 12). |
-| PAC/PS sub-block compression | **TODO(re)** | Sub-blocks after the offset table are compressed with an unidentified format. Must be reversed before text/script extraction. Check classic Saturn LZSS/PRS/RLE variants, but do not assume. |
-| `EVTTK*.PAC` (62 files incl. `EVTTK99`) | Observed / TODO(re) | Event talk scripts; 61 changed in t148, resized by small deltas (`EVTTK58` untouched); likely text containers. Format TODO(re). |
-| `MM*.PS` (31), `INTR_*.PS` (10), `FINBG.PS`, `OP_02.PS` | Observed / TODO(re) | Changed in t148. `.PS` likely shares the PAC-like container header; contents/role unknown (`MM` may be map/scene scripts; `INTR` intro). TODO(re). |
-| `RAND*.PAC` (30), `WB_*.PAC` (14), `SENG*.PAC` (9) | Observed / TODO(re) | Changed in t148; text/data presumed. TODO(re). |
-| `ASCII.PAC` | Observed / TODO(re) | 89,949 → 103,117 B (+13,168) in t148; likely Latin glyph/font archive. **TODO(re):** glyph format, width table, encoding. |
-| `OPMES.PAC` | Observed / TODO(re) | 3,235 → 11,464 B (+8,229) in t148; likely option/menu messages. TODO(re). |
-| UI files (`TITLE`, `TITLEBG`, `PSEL`, `STDAT`, `SHOPDATA`, `TACTEVT`, `VTKALL`, `ROLL_BG`, `BUP_DATA`, `BACKUP`) | Observed / TODO(re) | Changed in t148; roles guessed from names only. TODO(re). |
+| PAC/PS container header | Observed | First BE32 offset = table bytes, not count. `MEM01.PAC` 0x30 = 12 members. Direct streams also exist. |
+| PAC/PS sub-block compression | Decoded | Byte-pair expansion; see `tools/i18n/extract_pac.py` and `translation-format.md` §6. |
+| `EVTTK*.PAC` | Decoded | Member 1: 61 event tables; `EVTTK58` has no lines. |
+| `MM*.PS` | Decoded | Members 2/5/9/10: UI, battle scripts, location and item tables. |
+| `RAND`, `WB`, `SENG`, `INTR`, `FINBG`, `OP_02` | Partial | Changed graphics/data; no confirmed indexed dialogue records. |
+| `ASCII.PAC` | Partial | Japanese member 0 contains 16×16 monochrome glyphs. Patched widths still open. |
+| `OPMES.PAC` | Decoded | Opening messages; t148 changes pagination. |
+| Other scripts | Decoded | `TITLE`/`MES_TLE`, `STDAT`, `SHOPDATA`, `TACTEVT`, `VTKALL`, `BUP_DATA`: indexed menus, descriptions, dialogue and narration. |
 | `MEM01`–`MEM17.PAC` and other archives outside the changed list | Observed | Identical content between discs (many relocated only). Format TODO(re). |
 | FMV `.CAK` (18 files) | Observed | All byte-identical between discs; never touched by the translation. Video codec TODO(re) (M3 scope; not needed for faithful play until FMV support). |
 | `.TXT` files | Observed | `WACH_CPY/ABS/BIB.TXT` are Shift-JIS Japanese, unchanged. |

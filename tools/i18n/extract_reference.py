@@ -4,7 +4,7 @@
 M0 status: this tool only finds *uncompressed* text runs (Shift-JIS / ASCII / UTF-8) inside
 the selected ISO9660 files. On Wachenroder the scripts live inside compressed PAC/PS archives
 (docs/translation-format.md), so on the real discs only the three Shift-JIS .TXT files and a
-few incidental strings are found. Decoding PAC/PS is TODO(re) (M4).
+few incidental strings are found. Use extract_pac.py for compressed script tables.
 
 Output JSONL records: {"file", "lba", "offset", "encoding", "text"}.
 Keep the output outside the repository or in a gitignored directory: it contains game text

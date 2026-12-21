@@ -12,9 +12,8 @@ by the game.
   not an authority. **Never commit, redistribute, or ship `ref_en` or `original_jp` text** in release builds.
 - **`target_pt_br`** is our original Brazilian Portuguese translation. It must be written from the Japanese
   original, using the English reference to cross-check meaning when the Japanese is unclear.
-- There is no extracted script yet: the fan translation lives inside compressed PAC/PS archives
-  (`docs/translation-format.md`). `strings/pt-BR.json` therefore starts with `entries: []`; populate it as
-  the text extraction pipeline (M4) comes online. `strings/examples/demo.pt-BR.json` shows filled entries.
+- `strings/pt-BR.json` stores IDs, context and translation work only. Join by ID to the private
+  `cache/strings/pt-BR.json` generated from your discs (see `translation-format.md`, §6).
 
 ## 2. Files
 
@@ -166,10 +165,8 @@ Exit codes: `0` = no errors (warnings allowed), `1` = validation errors, `2` = u
 
 ## 6. Translation workflow for pt-BR
 
-1. Extract `original_jp` from your dump (M4 decoder; `tools/i18n/extract_reference.py` for plain text
-   candidates today) and record `source_ref`.
-2. Set `ref_en` from a plain-text extraction of the fan translation when available; run `crossref.py` to
-   confirm the reference line is present and to list gaps.
+1. Run `tools/i18n/extract_pac.py --disc original.chd --english patched.cue` for private sources.
+2. Read the cache, but edit only the public table's translation fields. Never copy the cache over it.
 3. Translate from Japanese into natural Brazilian Portuguese, using the glossary and keeping lines inside
    `max_width`/`max_lines`. Use `control_codes` for any code retained.
 4. Run `validate_strings.py` and `progress_report.py`; fix errors and warnings.

@@ -68,9 +68,8 @@ metadata).
 
 ### Archive header observation (both discs)
 
-PAC and PS files start with a **big-endian 32-bit entry count**, then 32-bit offsets (example: `MEM01.PAC`
-begins `00 00 00 30` → 48 entries; `TITLE.PAC` 24; `BACKUP.PAC` 12), followed by sub-blocks that do not decode
-as plain stored data — the sub-block compression is **unidentified**. `TODO(re)` in `data/formats.json`.
+The first big-endian u32 is the **first byte offset**, not an entry count. Divide by four for the
+member count (`MEM01.PAC`: 12; `TITLE.PAC`: 6; `BACKUP.PAC`: 3). See §6 for direct streams and compression.
 
 ## 4. What the fan translation actually changed
 
@@ -111,9 +110,8 @@ files in total. The four `CDDA*` audio-area placeholders are not data and are ex
 
 ### Why this matters for our localization
 
-1. **There is no script to import.** The fan translation is baked into recompressed PAC/PS archives, so
-   extracting `ref_en` requires reversing the archive compression first. Until then `ref_en` entries stay
-   `null`; `original_jp` extraction is blocked on the same step.
+1. **References are local only.** Both discs use compressed archives. The extractor in §6 aligns compatible
+   rows, not raw byte positions; the checked-in table always has null source fields.
 2. **The fan translation is machine-assisted** (per community release coverage) and cannot be trusted as a
    style or accuracy authority. It is useful as a **read-only alignment aid**: which file contains which lines,
    line-length norms, and a sanity check for meaning.
@@ -137,11 +135,44 @@ python tools/disc/compare_discs.py --original "path/to/Wachenroeder (Japan).chd"
 The CHD reader in `tools/wachlib/chd.py` needs an `ffmpeg` executable only for the single `cdfl` hunk inside
 Track 1; set `WACH_FFMPEG` or install `ffmpeg` / `imageio-ffmpeg`.
 
-## 6. Open questions (`TODO(re)`)
+## 6. Reproducing the indexed script backlog (GS-9183 V1.005)
 
-- PAC/PS sub-block compression format and decompression.
-- Text encoding inside EVTTK/MM/RAND/etc. (likely Shift-JIS or a custom glyph-index encoding) and control codes.
-- Which archive streams are text vs. graphics/audio; whether `ASCII.PAC` is a font.
+```bash
+python3 tools/i18n/extract_pac.py --disc original.chd --english patched.cue
+python3 tools/i18n/validate_strings.py strings/pt-BR.json cache/strings/pt-BR.json --glossary glossary.json
+```
+
+`--english` is optional. The default writes only ignored `cache/strings/`: `pt-BR.json` contains Japanese,
+speaker names where available and candidate English; `aliases.json` maps repeated decompressed tables
+to the first identical one. Edit translation fields in **strings/pt-BR.json** by ID, not the cache.
+`--publish` initializes the public backlog with null source, speaker and reference; it refuses changed ID
+sets or existing translations. Do not stage the cache or include it in a release.
+
+* Read offsets relative to the current archive, including nested archives. `MES_TLE.PS` is a direct stream.
+  The first three bytes of a stream give its compressed length excluding those bytes and trailing padding.
+  Each chunk starts with a fresh 256-symbol byte-pair dictionary. A run byte below 128 defines run+1 entries;
+  otherwise skip run−127 identities and define one entry if space remains. A self-reference is literal;
+  otherwise read the second byte of the pair. Expand the following BE16 count of symbols, left first.
+* Script pointers are absolute within the expanded member. Some tables start at zero, others after a BE32
+  pointer and 24-byte name slots. Each record has a BE16 speaker/flags word, glyphs and terminator 2–5.
+  Low 15 bits select a one-based name. Body 0/1 become line/page breaks; 6/7 consume one argument
+  (voice/timing or other metadata, not printable). These commands stay on disc, not in translated strings.
+  This is a reading table, not a repacker. `EVTTK58` has no lines.
+* Original `ASCII.PAC` member 0 has 16×16 monochrome glyphs, 32 bytes each, indexed from 0x20.
+  Decimal 140/150/176 start digits/upper/lower Latin; 202/285/371 start JIS rows 4/5/16.
+  Some symbol slots are custom kanji; see `SPECIAL`. Trim exterior padding. Fixed MM menu rows use
+  16 cells, location slots 10, item names 12 and descriptions 48 total cells. These are storage budgets,
+  not pixel widths; variable dialogue widths remain null. IDs encode file stem, zero-based member and
+  record, plus word offset for fixed fields. Context distinguishes direct streams from member zero.
+* Measured on JP CHD + t148 CUE: 359 script blocks, 178 repeated tables, 2,854 nonblank entries,
+  1,823 candidate references. Match by member and record with equal counts, plus matching field sizes
+  for fixed arrays. Unchanged Japanese, custom packed menus and repaginated OPMES blocks are not
+  English matches. Null is preferable to shifting subsequent lines. No OCR of baked-in graphics, FMV,
+  executable text or guarantee that every visible label is represented.
+
+## 7. Open questions (`TODO(re)`)
+
+- Confirm timing/flags and box geometry in playback; investigate t148 packed menu glyphs and image labels.
 - Boot executable `0;1` structure: load module map, text-rendering routines, patch hunks (compare t148 vs.
   original to learn where text pointers are consumed).
 - Sound: `SOUND.HED`, `SE_ALL1/2/3.BIN`, `BGM.ACX`, `VOICE.ACX` formats; MC68EC000 driver execution.

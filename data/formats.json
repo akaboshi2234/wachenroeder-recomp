@@ -29,32 +29,32 @@
     {
       "id": "archive.pac-ps",
       "name": "PAC / PS container header",
-      "status": "header-only",
-      "tools": [],
-      "observed": "Big-endian u32 entry count + u32 offsets (e.g. MEM01.PAC 48 entries, TITLE.PAC 24, BACKUP.PAC 12).",
-      "unknown": ["sub-block compression format", "entry semantics per file family"]
+      "status": "observed",
+      "tools": ["tools/i18n/extract_pac.py"],
+      "observed": "Big-endian u32 offsets; first offset is table size in bytes. Some PS files are direct streams."
     },
     {
       "id": "archive.pac-ps.subblock",
       "name": "PAC / PS compressed sub-blocks",
-      "status": "unknown",
-      "tools": [],
-      "todo": "TODO(re): identify compression (candidate family: LZSS/RLE variants) and write a decoder; verify round-trip against original files."
+      "status": "observed",
+      "tools": ["tools/i18n/extract_pac.py"],
+      "observed": "u24 compressed size; byte-pair dictionaries and u16 symbol counts. Read only."
     },
     {
       "id": "text.scripts",
       "name": "Event/menu script text encoding (EVTTK, MM, RAND, WB, SENG, ...)",
-      "status": "unknown",
-      "tools": [],
-      "todo": "TODO(re): locate text streams after archive decompression, determine encoding (Shift-JIS vs glyph index), control codes, box geometry."
+      "status": "partial",
+      "tools": ["tools/i18n/extract_pac.py"],
+      "observed": "Big-endian u16 font indices in indexed script tables. See docs/translation-format.md section 6.",
+      "todo": "TODO(re): verify box geometry, command semantics and image-only lettering."
     },
     {
       "id": "font.ascii-pac",
-      "name": "ASCII.PAC (suspected font/glyph archive)",
-      "status": "unknown",
-      "tools": [],
-      "observed": "89,949 B original -> 103,117 B in t148 (+13,168 B); probably Latin glyphs added by translation.",
-      "todo": "TODO(re): confirm font format, glyph dimensions, width table."
+      "name": "ASCII.PAC (font/glyph archive)",
+      "status": "partial",
+      "tools": ["tools/i18n/extract_pac.py"],
+      "observed": "Original member 0: 16x16 monochrome, 32 bytes per glyph, starting at index 0x20.",
+      "todo": "TODO(re): confirm patched width table."
     },
     {
       "id": "boot.0;1",

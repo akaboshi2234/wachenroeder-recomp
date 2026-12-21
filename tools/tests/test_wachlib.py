@@ -563,7 +563,13 @@ class StringTableTests(unittest.TestCase):
             table = load_json(REPO / rel)
             issues, stats = validate_string_table(table, self.terms)
             self.assertEqual([str(i) for i in issues if i.severity == "error"], [], rel)
-            self.assertEqual(stats["total_entries"], 0, rel)
+            if rel == "strings/pt-BR.json":
+                self.assertGreater(stats["total_entries"], 0, rel)
+                for entry in table["entries"]:
+                    for field in ("original_jp", "ref_en", "speaker"):
+                        self.assertIsNone(entry[field], (entry["id"], field))
+            else:
+                self.assertEqual(stats["total_entries"], 0, rel)
 
     def test_demo_table_passes(self) -> None:
         issues, stats = validate_string_table(self.demo, self.terms)

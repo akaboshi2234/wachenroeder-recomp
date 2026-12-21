@@ -1,7 +1,7 @@
 // launcher_core.hpp - platform-neutral model for the Wachenröder graphical launcher.
 //
 // The launcher looks like the London Recompiled front-end (left panel with
-// brand/clock, side menu of icon buttons, double gold frame) painted with the
+// brand/gear emblem, side menu of icon buttons, double gold frame) painted with the
 // Wachenröder title-screen palette. Everything in this file is pure C++ so it
 // builds and is unit-tested without SDL3 or Dear ImGui; the SDL3/ImGui view
 // lives in launcher_ui.cpp.

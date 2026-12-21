@@ -1,7 +1,7 @@
 // launcher.hpp - graphical front-end for the portable Wachenröder package.
 //
 // The launcher mirrors the London Recompiled front-end layout (left panel with
-// brand/clock, side menu of icon buttons, double gold frame) in the
+// brand/mechanical emblem, side menu of icon buttons, double gold frame) in the
 // Wachenröder title-screen palette, and wraps the same --prepare/--play flow.
 // It requires SDL3 + Dear ImGui; builds without SDL3 keep the CLI only.
 #pragma once

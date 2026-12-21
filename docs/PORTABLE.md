@@ -99,7 +99,7 @@ accept the usual flags, e.g. `--headless --frames 380 --screenshot shot.ppm
 --trace-out trace.jsonl`.
 
 When the portable executable is launched with no arguments, it opens the **graphical
-launcher** (left panel with brand/clock and disc artwork, gold frame, side menu buttons,
+launcher** (left panel with brand/gear emblem and disc artwork, gold frame, side menu buttons,
 keyboard + gamepad navigation; pt-BR interface by default). The launcher's "Jogar" button
 runs the same `--play` flow, and without prepared data it opens a prepare page that
 wraps `--prepare` with a progress bar. Builds made with `-DWACH_ENABLE_SDL3=OFF` keep the

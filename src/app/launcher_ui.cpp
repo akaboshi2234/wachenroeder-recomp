@@ -1,8 +1,9 @@
 // launcher_ui.cpp - SDL3 + Dear ImGui view for the Wachenröder launcher.
 //
 // Layout mirrors the London Recompiled launcher: a double gold frame with
-// corner jewels, a left panel with the brand and a clock (plus the disc
-// artwork captured by --prepare), and an icon-button menu in the right column.
+// corner jewels, a left panel with the brand and a mechanical gear emblem
+// (plus the disc artwork captured by --prepare), and an icon-button menu in the
+// right column.
 // Colours come from the Wachenröder title screen (see launcher_core.hpp).
 // Keyboard and gamepad navigation run through Dear ImGui's nav + manual pad
 // mapping, and the launcher wraps the same prepare/play flow as the CLI.
@@ -20,7 +21,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -66,16 +66,6 @@ std::string url_encode_path(std::string path) {
         }
     }
     return out;
-}
-
-void local_now(std::tm& out) {
-    const std::time_t now = std::time(nullptr);
-    out = std::tm{};
-#ifdef _WIN32
-    localtime_s(&out, &now);
-#else
-    localtime_r(&now, &out);
-#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,46 +1071,120 @@ void draw_jewel(ImDrawList* d, float x, float y, float r, ImU32 color) {
     d->AddQuadFilled(ImVec2(x - r, y), ImVec2(x, y - r), ImVec2(x + r, y), ImVec2(x, y + r), color);
 }
 
-void draw_cog(ImDrawList* d, float cx, float cy, float radius, float teeth, ImU32 color, ImU32 fill) {
+// ---- mechanical emblem (theme symbol replacing the old clock) --------------
+// The home panel and sub-pages show a toothed gear wheel with a meshing pinion,
+// spokes and a gold hub jewel, painted entirely with the ImGui draw list in the
+// bronze/gold/rust palette of the Wachenröder title screen. It needs no disc
+// artwork, scales cleanly and communicates the steampunk machinery of the game.
+struct GearStyle {
+    ImU32 face;   // recessed disc behind the teeth
+    ImU32 metal;  // main tooth/spoke fill
+    ImU32 metal_alt;  // alternating tooth fill for depth
+    ImU32 line;   // edges and highlights
+    ImU32 jewel;  // hub highlight
+};
+
+void draw_gear_wheel(ImDrawList* d, float cx, float cy, float radius, int teeth, float rotation, const GearStyle& s,
+                     bool jewel, bool detail) {
     constexpr float kTau = 6.2831853f;
-    d->AddCircleFilled(ImVec2(cx, cy), radius * 0.82f, fill, 32);
-    d->AddCircle(ImVec2(cx, cy), radius, color, 40, 2.0f);
-    d->AddCircle(ImVec2(cx, cy), radius * 0.35f, color, 24, 2.0f);
-    for (int i = 0; i < static_cast<int>(teeth); ++i) {
-        const float a = i * kTau / teeth;
-        const float dx = std::cos(a);
-        const float dy = std::sin(a);
-        d->AddLine(ImVec2(cx + dx * radius, cy + dy * radius), ImVec2(cx + dx * radius * 1.22f, cy + dy * radius * 1.22f),
-                   color, 5.0f);
+    const float pitch = kTau / static_cast<float>(teeth);
+    const float root = radius * 0.80f;
+    const float edge = std::max(1.0f, radius * 0.035f);
+
+    // Gear face under the teeth and rim.
+    d->AddCircleFilled(ImVec2(cx, cy), root, s.face, 48);
+
+    // Teeth as trapezoids around the rim, alternating two rust/bronze tones.
+    for (int i = 0; i < teeth; ++i) {
+        const float a = rotation + static_cast<float>(i) * pitch;
+        const float r0 = a - pitch * 0.29f;
+        const float r1 = a + pitch * 0.29f;
+        const float t0 = a - pitch * 0.16f;
+        const float t1 = a + pitch * 0.16f;
+        const ImVec2 pts[4] = {
+            ImVec2(cx + std::cos(r0) * (root - edge), cy + std::sin(r0) * (root - edge)),
+            ImVec2(cx + std::cos(t0) * radius, cy + std::sin(t0) * radius),
+            ImVec2(cx + std::cos(t1) * radius, cy + std::sin(t1) * radius),
+            ImVec2(cx + std::cos(r1) * (root - edge), cy + std::sin(r1) * (root - edge)),
+        };
+        d->AddConvexPolyFilled(pts, 4, (i % 2 == 0) ? s.metal : s.metal_alt);
+        d->AddPolyline(pts, 4, s.line, ImDrawFlags_Closed, edge);
+    }
+
+    // Rim rings.
+    d->AddCircle(ImVec2(cx, cy), root, s.line, 48, std::max(1.5f, radius * 0.055f));
+    d->AddCircle(ImVec2(cx, cy), root * 0.89f, s.metal_alt, 48, std::max(1.0f, radius * 0.035f));
+    d->AddCircle(ImVec2(cx, cy), root * 0.81f, s.metal, 48, std::max(1.0f, radius * 0.025f));
+
+    // Spokes between hub and rim.
+    const int spokes = 5;
+    const float inner = radius * 0.30f;
+    const float outer = root * 0.84f;
+    const float spoke_half = radius * 0.075f;
+    for (int i = 0; i < spokes; ++i) {
+        const float a = rotation + static_cast<float>(i) * kTau / static_cast<float>(spokes) + pitch * 0.5f;
+        const float c = std::cos(a);
+        const float sn = std::sin(a);
+        const float px = -sn * spoke_half;
+        const float py = c * spoke_half;
+        const float wide = spoke_half * 1.25f;
+        const ImVec2 pts[4] = {
+            ImVec2(cx + c * inner + px, cy + sn * inner + py),
+            ImVec2(cx + c * outer - sn * wide, cy + sn * outer + c * wide),
+            ImVec2(cx + c * outer + sn * wide, cy + sn * outer - c * wide),
+            ImVec2(cx + c * inner - px, cy + sn * inner - py),
+        };
+        d->AddConvexPolyFilled(pts, 4, s.metal);
+        d->AddPolyline(pts, 4, s.line, ImDrawFlags_Closed, std::max(0.8f, radius * 0.02f));
+    }
+
+    if (detail) {
+        // Lightening holes between the spokes (large emblem only).
+        for (int i = 0; i < spokes; ++i) {
+            const float a = rotation + static_cast<float>(i) * kTau / static_cast<float>(spokes);
+            const float wx = cx + std::cos(a) * radius * 0.52f;
+            const float wy = cy + std::sin(a) * radius * 0.52f;
+            d->AddCircleFilled(ImVec2(wx, wy), radius * 0.085f, s.face, 20);
+            d->AddCircle(ImVec2(wx, wy), radius * 0.085f, s.line, 20, std::max(0.8f, radius * 0.018f));
+        }
+        // Rivets on the rim between teeth.
+        for (int i = 0; i < teeth; ++i) {
+            const float a = rotation + (static_cast<float>(i) + 0.5f) * pitch;
+            const float rx = cx + std::cos(a) * root * 0.95f;
+            const float ry = cy + std::sin(a) * root * 0.95f;
+            d->AddCircleFilled(ImVec2(rx, ry), std::max(1.0f, radius * 0.022f), s.line, 8);
+        }
+    }
+
+    // Hub: brass boss with a centre jewel (main wheel) or dark shaft (pinion).
+    d->AddCircleFilled(ImVec2(cx, cy), radius * 0.32f, s.metal, 32);
+    d->AddCircle(ImVec2(cx, cy), radius * 0.32f, s.line, 32, std::max(1.0f, radius * 0.04f));
+    d->AddCircleFilled(ImVec2(cx, cy), radius * 0.21f, s.face, 28);
+    if (jewel) {
+        d->AddCircleFilled(ImVec2(cx, cy), radius * 0.125f, s.jewel, 24);
+        d->AddCircle(ImVec2(cx, cy), radius * 0.125f, s.metal, 24, std::max(0.8f, radius * 0.02f));
+    } else {
+        d->AddCircleFilled(ImVec2(cx, cy), radius * 0.11f, s.metal, 20);
     }
 }
 
-void draw_clock(ImDrawList* d, float cx, float cy, float radius, ImU32 face, ImU32 line, ImU32 hand) {
-    constexpr float kTau = 6.2831853f;
-    d->AddCircleFilled(ImVec2(cx, cy), radius, face, 48);
-    d->AddCircle(ImVec2(cx, cy), radius, line, 48, std::max(1.5f, radius * 0.035f));
-    d->AddCircle(ImVec2(cx, cy), radius * 0.88f, ImU32(IM_COL32(176, 128, 88, 90)), 48, 1.0f);
-    for (int i = 0; i < 60; ++i) {
-        const float a = i * kTau / 60.0f;
-        const float dx = std::cos(a);
-        const float dy = std::sin(a);
-        const float inner = (i % 5 == 0) ? 0.79f : 0.86f;
-        d->AddLine(ImVec2(cx + dx * radius * inner, cy + dy * radius * inner), ImVec2(cx + dx * radius * 0.92f, cy + dy * radius * 0.92f),
-                   (i % 5 == 0) ? line : ImU32(IM_COL32(176, 128, 88, 120)), (i % 5 == 0) ? 2.0f : 1.0f);
-    }
-    std::tm now{};
-    local_now(now);
-    const float second = static_cast<float>(now.tm_sec);
-    const float minute = static_cast<float>(now.tm_min) + second / 60.0f;
-    const float hour = static_cast<float>(now.tm_hour % 12) + minute / 60.0f;
-    const auto hand_line = [&](float angle, float length, ImU32 color, float thickness) {
-        d->AddLine(ImVec2(cx, cy), ImVec2(cx + std::cos(angle) * radius * length, cy + std::sin(angle) * radius * length), color,
-                   thickness);
-    };
-    hand_line(hour * kTau / 12.0f - 1.5707963f, 0.48f, hand, std::max(2.5f, radius * 0.06f));
-    hand_line(minute * kTau / 60.0f - 1.5707963f, 0.68f, hand, std::max(2.0f, radius * 0.045f));
-    hand_line(second * kTau / 60.0f - 1.5707963f, 0.74f, C(kPromptBlue), std::max(1.0f, radius * 0.02f));
-    d->AddCircleFilled(ImVec2(cx, cy), std::max(2.5f, radius * 0.07f), hand);
+void draw_emblem(ImDrawList* d, float cx, float cy, float radius) {
+    const GearStyle wheel{C(kUmber, 250), C(kBronze), C(kPlaque), C(kBrass), C(kGold)};
+    const GearStyle pinion{C(kCharcoal, 250), C(kBronze), C(kUmber), C(kBrass), C(kGold)};
+    const float pinion_r = radius * 0.45f;
+    constexpr float kAngle = 0.62f;  // pinion meshes at the lower right
+    const float dist = radius * 1.02f;
+    const float px = cx + std::cos(kAngle) * dist;
+    const float py = cy + std::sin(kAngle) * dist;
+
+    // Soft dark halo so the emblem sits on the panel without a hard edge.
+    d->AddCircleFilled(ImVec2(cx, cy), radius * 1.02f, IM_COL32(10, 12, 12, 80), 48);
+    draw_gear_wheel(d, px, py, pinion_r, 10, 0.18f, pinion, false, false);
+    draw_gear_wheel(d, cx, cy, radius, 16, 0.0f, wheel, true, true);
+
+    // Sheen on the upper-left rim.
+    d->PathArcTo(ImVec2(cx, cy), radius * 0.93f, -2.65f, -1.35f, 16);
+    d->PathStroke(IM_COL32(247, 246, 245, 80), 0, std::max(1.0f, radius * 0.028f));
 }
 
 void centered_text(ImDrawList* d, ImFont* font, float size, float cx, float y, ImU32 color, const char* text,
@@ -1202,12 +1266,6 @@ void Launcher::draw_backdrop(ImVec2 size, float split) {
     centered_text(d, display_font_ != nullptr ? display_font_ : ImGui::GetFont(), 46.0f * scale, cx, cy - 268.0f * scale,
                   C(kIvory), T("brand.title"), split - 110.0f);
 
-    std::tm now{};
-    local_now(now);
-    char clock_text[64];
-    std::snprintf(clock_text, sizeof(clock_text), "%02d:%02d:%02d   %04d-%02d-%02d", now.tm_hour, now.tm_min, now.tm_sec,
-                  now.tm_year + 1900, now.tm_mon + 1, now.tm_mday);
-
     if (page_ == Page::Home) {
         const float top = cy - 135.0f * scale;
         const float bottom = cy + 185.0f * scale;
@@ -1252,9 +1310,7 @@ void Launcher::draw_backdrop(ImVec2 size, float split) {
             d->AddImage(reinterpret_cast<ImTextureID>(art_tex_[chosen]), ImVec2(ix, iy), ImVec2(ix + draw_w, iy + draw_h),
                          ImVec2(0, 0), ImVec2(1, 1));
         } else {
-            draw_cog(d, cx - 58.0f * scale, top + (bottom - top) * 0.48f, 70.0f * scale, 12, C(kBrass), C(kUmber));
-            draw_cog(d, cx + 74.0f * scale, bottom - 78.0f * scale, 42.0f * scale, 9, C(kBronze), C(kPlaque));
-            draw_jewel(d, cx, top + (bottom - top) * 0.48f, 7.0f * scale, C(kGold));
+            draw_emblem(d, cx, top + (bottom - top) * 0.5f, 62.0f * scale);
         }
         for (const float xx : {cx - half - 5.0f, cx + half + 5.0f}) {
             for (const float yy : {top - 5.0f, bottom + 5.0f}) draw_jewel(d, xx, yy, 6.0f, C(kBrass));
@@ -1267,21 +1323,13 @@ void Launcher::draw_backdrop(ImVec2 size, float split) {
             d->AddLine(ImVec2(cx + sign * 110.0f * scale, yy), ImVec2(cx + sign * 190.0f * scale, yy), hair);
             draw_jewel(d, cx + sign * 190.0f * scale, yy, 4.0f, C(kBrass));
         }
-        // Compact clock: analogue face + digital time/date.
-        const float clock_y = cy + 292.0f * scale;
-        draw_clock(d, cx - 118.0f, clock_y, 16.0f * scale, C(kUmber, 235), C(kGold), C(kIvory));
-        if (ImFont* font = ImGui::GetFont()) {
-            const float height = 19.0f;
-            const float width = font->CalcTextSizeA(height, 10000.0f, 0.0f, clock_text).x;
-            d->AddText(font, height, ImVec2(cx - 94.0f, clock_y - height * 0.55f), C(kGold), clock_text);
-            (void)width;
-        }
+        // Compact mechanical emblem under the RECOMPILADO ornament.
+        const float emblem_y = cy + 280.0f * scale;
+        draw_emblem(d, cx, emblem_y, 22.0f * scale);
     } else {
-        // Sub-pages show the large antique clock face, like the London launcher.
-        const float clock_cy = cy + 14.0f * scale;
-        const float radius = 142.0f * scale;
-        draw_clock(d, cx, clock_cy, radius, C(kUmber, 240), C(kGold), C(kIvory));
-        centered_text(d, nullptr, 26.0f * scale, cx, clock_cy + radius + 16.0f * scale, C(kGold), clock_text, split - 120.0f);
+        // Sub-pages show the large mechanical emblem of the game theme.
+        const float emblem_cy = cy + 6.0f * scale;
+        draw_emblem(d, cx, emblem_cy, 122.0f * scale);
         centered_text(d, nullptr, 18.0f * scale, cx, cy + 228.0f * scale, C(kIvory), T("brand.subtitle"), split - 150.0f);
         for (const float sign : {-1.0f, 1.0f}) {
             const float yy = cy + 238.0f * scale;

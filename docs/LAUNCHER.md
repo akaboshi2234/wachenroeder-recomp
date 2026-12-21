@@ -9,7 +9,7 @@ those files are missing.
 ## Look and feel
 
 The layout follows the London Recompiled launcher — a double gold frame with corner
-jewels, a left panel with the brand and an antique clock, and a right column of icon
+jewels, a left panel with the brand and a mechanical gear emblem, and a right column of icon
 buttons — painted with the **Wachenröder title-screen palette** (sampled from the
 704×480/320×224 title frames):
 
@@ -21,15 +21,17 @@ buttons — painted with the **Wachenröder title-screen palette** (sampled from
 | Bronze / brass | `#806840` / `#b08058` | hairlines, secondary text, frame |
 | Gold | `#f0c888` | lettering, focus cursor, primary button |
 | Ivory | `#f7f6f5` | bright text |
-| Prompt blue | `#7d7df8` / `#a0a0f8` | "PRESS START" accent: selection jewel, second hand |
+| Prompt blue | `#7d7df8` / `#a0a0f8` | "PRESS START" accent: selection jewel |
 | Patina | `#4d5a47` / `#707870` | mottled machinery (fallback emblem) |
 | Ash | `#a89b86` | captions, helper text |
 
 On the home page the left panel shows the brand, the framed disc artwork (a slow
 slideshow through the available captures, starting with the title screen), the
-"RECOMPILADO" line and a compact analogue + digital clock. Sub-pages show the large
-clock face, like the reference launcher. The history/seconds hands and the digital time
-use the real local clock.
+"RECOMPILADO" line and a compact mechanical emblem (a toothed gear wheel with a meshing
+pinion, spokes and a gold hub jewel, drawn in vector). Sub-pages show the large version
+of the same emblem, replacing the clock face of the reference launcher. The emblem is
+drawn with the ImGui draw list in the bronze/gold/rust palette above, so it scales with
+the window and needs no disc artwork; there is no clock or time/date text anymore.
 
 ## Menus
 
@@ -89,7 +91,7 @@ you supplied (original Japanese or a fan-translated dump). The files are listed 
 
 **Fallback:** when `<data>/launcher/art/` is missing or empty (unprepared data, a
 prepared directory from an older build, or a failed capture), the home panel draws the
-project emblem (two cogwheels with a gold jewel) and the caption "Sem imagens do disco:
+project emblem (the same gear wheel and meshing pinion, without disc art) and the caption "Sem imagens do disco:
 emblema do projeto". Artwork failures during prepare are warnings and never abort a
 working setup; the game still plays through `--play` and the "Jogar" button.
 

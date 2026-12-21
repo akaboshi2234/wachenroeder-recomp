@@ -273,7 +273,7 @@ extracts the game's music (CRI ADX streams from `BGM.ACX` plus the three CD-DA m
 into `<data>/music/` for the launcher's Música page (also warning-only/private; resumable and
 never packaged — formats, credits and pending attributions in [`docs/music.md`](docs/music.md)). Launching
 `WachRecomp` with no arguments opens the graphical launcher in the London-inspired Wachenröder palette
-(left panel with brand/clock and disc art, gold frame, side menu buttons, keyboard/gamepad navigation,
+(left panel with brand/gear emblem and disc art, gold frame, side menu buttons, keyboard/gamepad navigation,
 pt-BR default) wrapping the same prepare/play flow — see [`docs/LAUNCHER.md`](docs/LAUNCHER.md). The packaging script
 refuses game-derived/generated files, and the Windows portable build and package are built in the
 CI matrix. Details for players and packagers: [`docs/PORTABLE.md`](docs/PORTABLE.md).

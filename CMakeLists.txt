@@ -73,6 +73,7 @@ set(WACH_CORE_SOURCES
     src/app/module.cpp
     src/app/portable.cpp
     src/app/launcher_core.cpp
+    src/app/music.cpp
     src/recomp/sh2_lift.cpp
 )
 
@@ -157,7 +158,7 @@ if(WACH_ENABLE_SDL3)
         endif()
         # app.cpp (in wach_core) dispatches the graphical launcher when SDL3 is
         # available, so the view and its Dear ImGui backend join the core lib.
-        target_sources(wach_core PRIVATE src/app/launcher_ui.cpp)
+        target_sources(wach_core PRIVATE src/app/launcher_ui.cpp src/app/music_audio.cpp)
         target_link_libraries(wach_core PUBLIC wach_imgui SDL3::SDL3)
         target_compile_definitions(wach_core PUBLIC WACH_HAVE_SDL3=1)
         message(STATUS "SDL3 backend: enabled (${SDL3_DIR})")

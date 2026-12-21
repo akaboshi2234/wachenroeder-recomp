@@ -9,10 +9,12 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "app/launcher_core.hpp"
+#include "app/music.hpp"
 #include "platform/fs.hpp"
 
 namespace {
@@ -54,26 +56,28 @@ std::string scratch() {
 
 void test_menu_and_pages() {
     const auto menu = home_menu();
-    CHECK_EQ(menu.size(), std::size_t{8});
+    CHECK_EQ(menu.size(), std::size_t{9});
     CHECK(menu[0].id == MenuId::Play && menu[0].primary);
     CHECK(menu[1].id == MenuId::Continue && !menu[1].primary);
-    CHECK(menu[2].id == MenuId::Settings);
-    CHECK(menu[3].id == MenuId::Controls);
-    CHECK(menu[4].id == MenuId::Language);
-    CHECK(menu[5].id == MenuId::Chapters);
-    CHECK(menu[6].id == MenuId::Saves);
-    CHECK(menu[7].id == MenuId::Quit);
+    CHECK(menu[2].id == MenuId::Music);
+    CHECK(menu[3].id == MenuId::Settings);
+    CHECK(menu[4].id == MenuId::Controls);
+    CHECK(menu[5].id == MenuId::Language);
+    CHECK(menu[6].id == MenuId::Chapters);
+    CHECK(menu[7].id == MenuId::Saves);
+    CHECK(menu[8].id == MenuId::Quit);
     CHECK_EQ(std::string(tr("pt-BR", menu[0].label_key)), std::string("Jogar"));
     CHECK_EQ(std::string(tr("pt-BR", menu[1].label_key)), std::string("Continuar"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[2].label_key)), std::string("Configurações"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[3].label_key)), std::string("Controles"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[4].label_key)), std::string("Idioma"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[5].label_key)), std::string("Capítulos"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[6].label_key)), std::string("Partidas salvas"));
-    CHECK_EQ(std::string(tr("pt-BR", menu[7].label_key)), std::string("Sair"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[2].label_key)), std::string("Música"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[3].label_key)), std::string("Configurações"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[4].label_key)), std::string("Controles"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[5].label_key)), std::string("Idioma"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[6].label_key)), std::string("Capítulos"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[7].label_key)), std::string("Partidas salvas"));
+    CHECK_EQ(std::string(tr("pt-BR", menu[8].label_key)), std::string("Sair"));
 
     for (const Page page : {Page::Home, Page::Prepare, Page::Settings, Page::Controls, Page::Language, Page::Chapters,
-                            Page::Saves}) {
+                            Page::Saves, Page::Music}) {
         Page parsed = Page::Home;
         CHECK(parse_page(page_id(page), parsed));
         CHECK(parsed == page);
@@ -98,6 +102,28 @@ void test_translations() {
     }
     CHECK_EQ(std::string(tr("en-US", "menu.play")), std::string("Play"));
     CHECK_EQ(std::string(tr("ja-JP", "menu.play")), std::string("プレイ"));
+    CHECK_EQ(std::string(tr("pt-BR", "menu.music")), std::string("Música"));
+    CHECK_EQ(std::string(tr("en-US", "menu.music")), std::string("Music"));
+    CHECK_EQ(std::string(tr("ja-JP", "menu.music")), std::string("音楽"));
+    CHECK_EQ(std::string(tr("pt-BR", "music.pause")), std::string("Pausar"));
+    CHECK_EQ(std::string(tr("pt-BR", "music.credit.collective"))[0] != '\0', true);
+    for (const UiLocale& locale : ui_locales()) {
+        for (const char* key : {"music.caption.playing", "music.caption.paused", "music.caption.selected",
+                                "music.composer", "music.unknown_composer", "music.play", "music.pause",
+                                "music.prev", "music.next", "music.repeat.off_label", "music.repeat.all_label",
+                                "music.repeat.one_label", "music.shuffle.off_label", "music.shuffle.on_label",
+                                "music.volume", "music.playlist", "music.playlist_hint", "music.short_section",
+                                "music.empty", "music.selected_hint", "music.library.count", "music.library.partial",
+                                "music.extract.intro", "music.extract.running", "music.extract.start",
+                                "music.extract.done", "music.credit.confirmed", "music.credit.main_theme",
+                                "music.credit.arrangement", "music.credit.collective", "music.credit.unconfirmed",
+                                "notice.music_play_failed", "notice.music_extract_failed", "notice.music_extract_done",
+                                "prepare.phase.music"}) {
+            const char* text = tr(locale.id, key);
+            CHECK(text != nullptr && text[0] != '\0');
+            CHECK(std::strcmp(text, key) != 0);
+        }
+    }
     CHECK_EQ(std::string(tr("fr-FR", "menu.play")), std::string("Play"));  // unknown -> en-US
     CHECK_EQ(std::string(tr("pt-BR", "no.such.key")), std::string("no.such.key"));
 
@@ -124,12 +150,20 @@ void test_config() {
     CHECK_EQ(loaded.game_language, defaults.game_language);
     CHECK(!loaded.fullscreen);
     CHECK(loaded.vsync);
+    CHECK_EQ(loaded.music_volume, 80);
+    CHECK(!loaded.music_shuffle);
+    CHECK_EQ(loaded.music_repeat, std::string("all"));
+    CHECK_EQ(loaded.music_track, -1);
 
     Config config;
     config.ui_language = "en-US";
     config.game_language = "pt-BR";
     config.fullscreen = true;
     config.vsync = false;
+    config.music_volume = 65;
+    config.music_shuffle = true;
+    config.music_repeat = "one";
+    config.music_track = 37;
     CHECK(save_config(path, config, &error));
     CHECK(fs::is_regular_file(path));
     Config roundtrip;
@@ -138,6 +172,31 @@ void test_config() {
     CHECK_EQ(roundtrip.game_language, std::string("pt-BR"));
     CHECK(roundtrip.fullscreen);
     CHECK(!roundtrip.vsync);
+    CHECK_EQ(roundtrip.music_volume, 65);
+    CHECK(roundtrip.music_shuffle);
+    CHECK_EQ(roundtrip.music_repeat, std::string("one"));
+    CHECK_EQ(roundtrip.music_track, 37);
+
+    // Older launcher.json without music keys keeps the music defaults.
+    CHECK(fs::write_text_file(path, "{\"schema\":\"wach.launcher/1\",\"ui_language\":\"pt-BR\"}", &error));
+    Config legacy;
+    legacy.music_volume = 12;
+    legacy.music_track = 9;
+    CHECK(load_config(path, legacy, &error));
+    CHECK_EQ(legacy.music_volume, 80);
+    CHECK_EQ(legacy.music_track, -1);
+    CHECK_EQ(legacy.music_repeat, std::string("all"));
+
+    // Out-of-range music preferences are clamped/sanitised, never fatal.
+    CHECK(fs::write_text_file(path,
+                              "{\"music_volume\":250,\"music_repeat\":\"weird\",\"music_track\":-5,\"music_shuffle\":true}",
+                              &error));
+    Config sanitised;
+    CHECK(load_config(path, sanitised, &error));
+    CHECK_EQ(sanitised.music_volume, 100);
+    CHECK_EQ(sanitised.music_repeat, std::string("all"));
+    CHECK_EQ(sanitised.music_track, -1);
+    CHECK(sanitised.music_shuffle);
 
     // Garbage config must not brick the launcher: defaults with an error.
     CHECK(fs::write_text_file(path, "{not json", &error));
@@ -340,6 +399,295 @@ void test_saves_and_chapters() {
     std::filesystem::remove_all(fs::path_from_utf8(root), ec);
 }
 
+void test_music_catalog() {
+    using namespace wach::app::music;
+    const auto& tracks = catalog_tracks();
+    CHECK_EQ(tracks.size(), std::size_t{95});
+    int main_count = 0, short_count = 0, bgm_count = 0, cdda_count = 0;
+    for (const Track& track : tracks) {
+        if (track.category == TrackCategory::Main) ++main_count;
+        else ++short_count;
+        if (track.kind == TrackKind::BgmAdx) ++bgm_count;
+        else ++cdda_count;
+        CHECK(!track.id.empty());
+        CHECK(!track.file.empty());
+        CHECK(!track.title.empty());
+        if (track.category == TrackCategory::Main) {
+            if (track.credit_status == "unconfirmed") {
+                CHECK(track.composer.empty());
+                CHECK_EQ(track.album_track, 0);
+            } else {
+                CHECK(!track.composer.empty());
+                CHECK(!track.credit_status.empty());
+                CHECK(track.album_track >= 1 && track.album_track <= 54);
+            }
+        } else {
+            CHECK(track.composer.empty());
+            CHECK_EQ(track.credit_status, std::string("unconfirmed"));
+            CHECK_EQ(track.album_track, 0);
+        }
+    }
+    CHECK_EQ(main_count, 54);
+    CHECK_EQ(short_count, 41);
+    CHECK_EQ(bgm_count, 92);
+    CHECK_EQ(cdda_count, 3);
+    // First main track in album order is the CD-DA opening song (album #1).
+    CHECK_EQ(tracks[0].id, std::string("cdda_04"));
+    CHECK_EQ(tracks[0].album_track, 1);
+    CHECK_EQ(tracks[0].title, std::string("DAY DREAM"));
+    CHECK_EQ(tracks[0].composer, std::string("Ian McDonald"));
+    CHECK_EQ(tracks[0].credit_status, std::string("confirmed"));
+    auto find_id = [&](const std::string& id) -> const Track* {
+        for (const Track& track : tracks) {
+            if (track.id == id) return &track;
+        }
+        return nullptr;
+    };
+    const Track* main_title = find_id("bgm_000");
+    CHECK(main_title != nullptr);
+    if (main_title != nullptr) {
+        CHECK_EQ(main_title->title, std::string("Main Title"));
+        CHECK_EQ(main_title->album_track, 2);
+        CHECK_EQ(main_title->composer, std::string("Ian McDonald"));
+        CHECK_EQ(main_title->credit_status, std::string("main-theme"));
+        CHECK_EQ(main_title->source_label, std::string("BGM 0x00"));
+    }
+    const Track* raw_dream = find_id("bgm_011");
+    CHECK(raw_dream != nullptr);
+    if (raw_dream != nullptr) {
+        CHECK_EQ(raw_dream->title, std::string("Raw Dream"));
+        CHECK_EQ(raw_dream->album_track, 13);
+        CHECK_EQ(raw_dream->composer, std::string("Johann Sebastian Bach"));
+        CHECK_EQ(raw_dream->credit_status, std::string("arrangement"));
+    }
+    const Track* catastrophe = find_id("bgm_050");
+    CHECK(catastrophe != nullptr);
+    if (catastrophe != nullptr) {
+        // No album track matches its 3:49 duration; keep it uncredited and
+        // never claim CATASTROPHE (which is the CD-DA track 5).
+        CHECK_EQ(catastrophe->title, std::string("BGM 0x32"));
+        CHECK_EQ(catastrophe->album_track, 0);
+        CHECK_EQ(catastrophe->credit_status, std::string("unconfirmed"));
+        CHECK(catastrophe->composer.empty());
+    }
+    const Track* cdda_catastrophe = find_id("cdda_05");
+    CHECK(cdda_catastrophe != nullptr);
+    if (cdda_catastrophe != nullptr) {
+        CHECK_EQ(cdda_catastrophe->title, std::string("CATASTROPHE"));
+        CHECK_EQ(cdda_catastrophe->album_track, 52);
+        CHECK_EQ(cdda_catastrophe->composer, std::string("Ian McDonald"));
+        CHECK_EQ(cdda_catastrophe->credit_status, std::string("confirmed"));
+    }
+    const Track* blind_girl = find_id("cdda_03");
+    CHECK(blind_girl != nullptr);
+    if (blind_girl != nullptr) {
+        CHECK_EQ(blind_girl->title, std::string("Blind Girl"));
+        CHECK_EQ(blind_girl->album_track, 53);
+        CHECK_EQ(blind_girl->credit_status, std::string("confirmed"));
+    }
+    const Track* unknown = find_id("bgm_051");
+    CHECK(unknown != nullptr);
+    if (unknown != nullptr) {
+        CHECK_EQ(unknown->title, std::string("BGM 0x33"));
+        CHECK_EQ(unknown->credit_status, std::string("unconfirmed"));
+    }
+    CHECK_EQ(format_time(0.0), std::string("0:00"));
+    CHECK_EQ(format_time(73.74), std::string("1:14"));
+    CHECK_EQ(format_time(229.0), std::string("3:49"));
+    CHECK_EQ(format_time(3661.0), std::string("1:01:01"));
+}
+
+void test_music_playlist() {
+    using namespace wach::app::music;
+    PlaylistState state;
+    state.reset(5, 1);
+    CHECK_EQ(state.count, 5);
+    CHECK_EQ(state.current, 0);
+    CHECK_EQ(state.next_manual(), 1);
+    CHECK_EQ(state.prev_manual(), 4);
+    state.select(4);
+    CHECK_EQ(state.current, 4);
+    CHECK_EQ(state.next_manual(), 0);  // wraps
+    state.repeat = RepeatMode::All;
+    CHECK_EQ(state.on_finished(), 0);
+    state.select(2);
+    CHECK_EQ(state.on_finished(), 3);
+    state.repeat = RepeatMode::One;
+    CHECK_EQ(state.on_finished(), 2);
+    state.repeat = RepeatMode::Off;
+    state.select(4);
+    CHECK_EQ(state.on_finished(), -1);  // stops at the end
+    state.select(1);
+    CHECK_EQ(state.on_finished(), 2);
+
+    // Shuffle keeps the current track first and visits every track once.
+    state.select(2);
+    state.set_shuffle(true, 42, 2);
+    CHECK(state.shuffle);
+    CHECK_EQ(state.order.size(), std::size_t{5});
+    bool seen[5] = {false, false, false, false, false};
+    int cursor = 0;
+    const int first = state.index_in_order(0);
+    for (int step = 0; step < 5; ++step) {
+        const int value = state.index_in_order(step);
+        CHECK(value >= 0 && value < 5);
+        if (value >= 0 && value < 5 && seen[value]) cursor = -1;
+        if (value >= 0 && value < 5) seen[value] = true;
+    }
+    CHECK(cursor == 0);
+    CHECK_EQ(first, 2);  // current track moved to the front
+    for (const bool flag : seen) CHECK(flag);
+    state.set_shuffle(false, 1, 3);
+    CHECK(!state.shuffle);
+    for (int i = 0; i < 5; ++i) CHECK_EQ(state.index_in_order(i), i);
+    CHECK_EQ(state.cursor, 3);
+}
+
+void test_music_adx_and_wav() {
+    using namespace wach::app::music;
+    std::vector<u8> adx(0x24 + 18, 0);
+    adx[0] = 0x80;
+    adx[1] = 0x00;
+    adx[2] = 0x00;
+    adx[3] = 0x20;  // data offset = 0x20 + 4 = 0x24
+    adx[4] = 3;     // encoding
+    adx[5] = 18;    // block size
+    adx[6] = 4;     // bit depth
+    adx[7] = 1;     // mono
+    adx[8] = 0x00;
+    adx[9] = 0x00;
+    adx[10] = 0xAC;
+    adx[11] = 0x44;  // 44100 Hz
+    adx[12] = 0;
+    adx[13] = 0;
+    adx[14] = 0;
+    adx[15] = 32;  // 32 samples
+    adx[16] = 0x01;
+    adx[17] = 0xF4;  // cutoff 500
+    const char cri[6] = {'(', 'c', ')', 'C', 'R', 'I'};
+    std::memcpy(adx.data() + 0x1E, cri, 6);
+    adx[0x24] = 0x01;
+    adx[0x25] = 0x00;  // scale = 256
+    adx[0x26] = 0x10;  // first nibble +1, rest 0
+    AdxInfo info;
+    CHECK(parse_adx_header(adx.data(), adx.size(), info));
+    CHECK(info.valid);
+    CHECK_EQ(info.channels, 1);
+    CHECK_EQ(info.sample_rate, 44100);
+    CHECK_EQ(info.samples, u32{32});
+    CHECK_EQ(info.channels, 1);
+    CHECK(info.duration > 0.0007 && info.duration < 0.0008);
+    std::vector<u8> bad = adx;
+    bad[0] = 0x81;
+    CHECK(!parse_adx_header(bad.data(), bad.size(), info));
+    AdxDecoder decoder;
+    std::string error;
+    CHECK(decoder.open_memory(adx, &error));
+    std::vector<std::int16_t> pcm;
+    decoder.decode_all(pcm);
+    CHECK_EQ(pcm.size(), std::size_t{32 * 2});
+    if (pcm.size() >= 2) {
+        CHECK_EQ(pcm[0], std::int16_t{256});
+        CHECK_EQ(pcm[1], std::int16_t{256});  // mono upmixed to stereo
+    }
+    // WAV header parser (PCM S16 stereo 44.1 kHz, 2 frames)
+    std::vector<u8> wav;
+    auto put16 = [&](u16 value) {
+        wav.push_back(static_cast<u8>(value & 0xFF));
+        wav.push_back(static_cast<u8>((value >> 8) & 0xFF));
+    };
+    auto put32 = [&](u32 value) {
+        wav.push_back(static_cast<u8>(value & 0xFF));
+        wav.push_back(static_cast<u8>((value >> 8) & 0xFF));
+        wav.push_back(static_cast<u8>((value >> 16) & 0xFF));
+        wav.push_back(static_cast<u8>((value >> 24) & 0xFF));
+    };
+    wav.insert(wav.end(), {'R', 'I', 'F', 'F'});
+    put32(36 + 8);
+    wav.insert(wav.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+    put32(16);
+    put16(1);
+    put16(2);
+    put32(44100);
+    put32(176400);
+    put16(4);
+    put16(16);
+    wav.insert(wav.end(), {'d', 'a', 't', 'a'});
+    put32(8);
+    for (int i = 0; i < 8; ++i) wav.push_back(0);
+    const std::string root = scratch();
+    const std::string wav_path = fs::resolve_path(root, "t.wav");
+    std::string write_error;
+    CHECK(fs::write_binary_file(wav_path, wav, &write_error));
+    std::ifstream in(fs::path_from_utf8(wav_path), std::ios::binary);
+    WavInfo wav_info;
+    CHECK(parse_wav_header(in, wav_info));
+    CHECK(wav_info.valid);
+    CHECK_EQ(wav_info.channels, 2);
+    CHECK_EQ(wav_info.sample_rate, 44100);
+    CHECK_EQ(wav_info.bits, 16);
+    CHECK_EQ(wav_info.frames, u64{2});
+    std::error_code ec;
+    std::filesystem::remove_all(fs::path_from_utf8(root), ec);
+}
+
+void test_music_library_inspection() {
+    using namespace wach::app::music;
+    const std::string root = scratch();
+    Library empty = inspect_library(root);
+    CHECK(!empty.present);
+    CHECK(!empty.complete);
+    CHECK(!empty.usable);
+    CHECK(!empty.error.empty());
+    CHECK_EQ(music_directory(root), fs::resolve_path(root, "music"));
+
+    std::string error;
+    CHECK(fs::write_text_file(fs::resolve_path(root, "disc.json"), "{\"source\":\"/tmp/disc.cue\"}", &error));
+    CHECK_EQ(source_from_disc_json(root), std::string("/tmp/disc.cue"));
+
+    const std::string tracks_dir = fs::resolve_path(music_directory(root), "tracks");
+    CHECK(fs::ensure_directory(tracks_dir, &error));
+    std::vector<u8> wav = {'R', 'I', 'F', 'F', 40, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ',
+                           16, 0, 0, 0, 1, 0, 2, 0, 0x44, 0xAC, 0, 0, 0x10, 0xB1, 2, 0,
+                           4, 0, 16, 0, 'd', 'a', 't', 'a', 4, 0, 0, 0, 0, 0, 0, 0};
+    const std::string wav_rel = "tracks/cdda_04.wav";
+    CHECK(fs::write_binary_file(fs::resolve_path(music_directory(root), wav_rel), wav, &error));
+    const std::string manifest =
+        "{\"schema\":\"wach.music/1\",\"complete\":false,\"tracks\":[{\"id\":\"cdda_04\",\"kind\":\"cdda_wav\","
+        "\"category\":\"main\",\"source_index\":4,\"album_track\":1,\"file\":\"tracks/cdda_04.wav\",\"format\":\"wav\","
+        "\"bytes\":48,\"sample_rate\":44100,\"channels\":2,\"duration\":1.0,\"title\":\"DAY DREAM\",\"title_ja\":\"\","
+        "\"composer\":\"Ian McDonald\",\"credit_status\":\"confirmed\",\"source_label\":\"CD-DA faixa 4\"}]}";
+    CHECK(fs::write_text_file(fs::resolve_path(music_directory(root), "manifest.json"), manifest, &error));
+    Library partial = inspect_library(root);
+    CHECK(partial.present);
+    CHECK(!partial.complete);
+    CHECK(partial.usable);
+    CHECK_EQ(partial.valid_tracks, 1);
+    CHECK_EQ(partial.total_tracks, 1);
+    CHECK_EQ(partial.tracks.size(), std::size_t{1});
+    if (!partial.tracks.empty()) {
+        CHECK(partial.tracks[0].available);
+        CHECK_EQ(partial.tracks[0].title, std::string("DAY DREAM"));
+        CHECK_EQ(partial.tracks[0].composer, std::string("Ian McDonald"));
+    }
+    CHECK(fs::write_text_file(fs::resolve_path(music_directory(root), "complete"), "ok\n", &error));
+    Library complete = inspect_library(root);
+    CHECK(complete.complete);
+    CHECK(complete.error.empty());
+    // Truncated file breaks completeness (incomplete cache detection).
+    CHECK(fs::write_binary_file(fs::resolve_path(music_directory(root), wav_rel), std::vector<u8>(8, 0), &error));
+    Library broken = inspect_library(root);
+    CHECK(!broken.complete);
+    CHECK(!broken.usable);
+    // Malformed manifest is reported, never fatal.
+    CHECK(fs::write_text_file(fs::resolve_path(music_directory(root), "manifest.json"), "{broken", &error));
+    Library malformed = inspect_library(root);
+    CHECK(!malformed.present);
+    CHECK(!malformed.complete);
+    std::error_code ec;
+    std::filesystem::remove_all(fs::path_from_utf8(root), ec);
+}
+
 }  // namespace
 
 int main() {
@@ -350,6 +698,10 @@ int main() {
     test_png();
     test_art_slots();
     test_saves_and_chapters();
+    test_music_catalog();
+    test_music_playlist();
+    test_music_adx_and_wav();
+    test_music_library_inspection();
     if (g_failures == 0) {
         std::printf("ALL LAUNCHER CORE TESTS PASSED\n");
         return 0;

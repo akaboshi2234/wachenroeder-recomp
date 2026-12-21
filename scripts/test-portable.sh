@@ -31,12 +31,12 @@ fi
 
 check_package() {
     if find "$install" \( -name '*.iso' -o -name '*.chd' -o -name '*.cue' -o -name '*.bin' \
-        -o -name '*.img' -o -name 'complete' -o -name 'disc.json' -o -name 'track1.iso' \
+        -o -name '*.img' -o -name '*.adx' -o -name '*.wav' -o -name 'complete' -o -name 'disc.json' -o -name 'track1.iso' \
         -o -name 'blocks_gen_*.cpp' -o -name 'libwachblocks.so' -o -name '*.ppm' \) -print | grep -q .; then
         echo "Portable package contains game-derived or generated files" >&2
         exit 1
     fi
-    for dir in generated extracted recompdata complete logs saves; do
+    for dir in generated extracted recompdata complete logs saves music; do
         if [ -e "$install/$dir" ]; then
             echo "Portable package contains generated or user data: $dir" >&2
             exit 1
@@ -99,6 +99,26 @@ for art in launcher/art/title.ppm launcher/art/prologue.ppm launcher/art/scene.p
     [ -s "$data/$art" ] || { echo "Missing launcher artwork: $data/$art" >&2; exit 1; }
 done
 grep -q '"launcher_art"' "$data/disc.json" || { echo "disc.json lacks launcher_art" >&2; exit 1; }
+
+echo "== Music library extracted from the disc"
+for file in "$data/music/manifest.json" "$data/music/complete" \
+            "$data/music/tracks/bgm_000.adx" "$data/music/tracks/bgm_091.adx" \
+            "$data/music/tracks/cdda_03.wav" "$data/music/tracks/cdda_04.wav" "$data/music/tracks/cdda_05.wav"; do
+    [ -s "$file" ] || { echo "Missing music output: $file" >&2; exit 1; }
+done
+grep -q '"complete": true' "$data/music/manifest.json" || { echo "music manifest is not complete" >&2; exit 1; }
+grep -q '"tracks_total": 95' "$data/music/manifest.json" || { echo "music manifest track count mismatch" >&2; exit 1; }
+grep -q '"music_complete": true' "$data/disc.json" || { echo "disc.json lacks music_complete" >&2; exit 1; }
+[ "$(find "$data/music/tracks" -type f | wc -l)" -eq 95 ] || { echo "Expected 95 music track files" >&2; exit 1; }
+
+echo "== Cached music extraction (keeps valid files)"
+music_marker_before=$(stat -c %Y "$data/music/complete")
+"$exe" --extract-music --data "$data" >"$work/music_cache.log" 2>&1 || {
+    cat "$work/music_cache.log" >&2
+    exit 1
+}
+grep -q '^progress 1 Music ready' "$work/music_cache.log"
+grep -q '"tracks_valid": 95' "$data/music/manifest.json" || { echo "Cached music recheck lost tracks" >&2; exit 1; }
 
 echo "== Launcher screenshot (headless)"
 if SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/launcher.png" \

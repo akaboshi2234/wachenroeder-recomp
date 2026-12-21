@@ -50,13 +50,13 @@ inline constexpr Rgb kAsh{0xa8, 0x9b, 0x86};        // secondary text
 // ---------------------------------------------------------------------------
 // Pages and home menu
 // ---------------------------------------------------------------------------
-enum class Page { Home, Prepare, Settings, Controls, Language, Chapters, Saves };
+enum class Page { Home, Prepare, Settings, Controls, Language, Chapters, Saves, Music };
 
 const char* page_id(Page page);  // stable CLI/JSON id ("home", "prepare", ...)
 bool parse_page(const std::string& id, Page& out);
 const char* page_title_key(Page page);
 
-enum class MenuId { Play, Continue, Settings, Controls, Language, Chapters, Saves, Quit };
+enum class MenuId { Play, Continue, Music, Settings, Controls, Language, Chapters, Saves, Quit };
 
 struct MenuEntry {
     MenuId id;
@@ -92,6 +92,10 @@ struct Config {
     std::string game_language = "ja-JP";
     bool fullscreen = false;
     bool vsync = true;
+    int music_volume = 80;          // 0..100
+    bool music_shuffle = false;
+    std::string music_repeat = "all";  // off | all | one
+    int music_track = -1;           // last selected/played playlist index
 };
 
 // Missing file -> defaults, returns true. Malformed file -> defaults, *error

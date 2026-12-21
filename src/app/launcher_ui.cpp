@@ -32,6 +32,8 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 #include "app/launcher_core.hpp"
+#include "app/music.hpp"
+#include "app/music_audio.hpp"
 #include "app/portable.hpp"
 #include "platform/fs.hpp"
 
@@ -132,6 +134,13 @@ private:
     std::string error_;
     std::vector<SaveFile> saves_;
     std::vector<Chapter> chapters_;
+    music::Library music_lib_;
+    music::PlaylistState playlist_;
+    std::unique_ptr<music::MusicAudio> audio_;
+    std::shared_ptr<PrepShared> music_prep_;
+    bool music_prep_active_ = false;
+    bool music_prep_seen_ = false;
+    bool music_auto_attempted_ = false;
 
     SDL_Window* win_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
@@ -182,6 +191,24 @@ private:
     void refresh_state();
     void load_art();
 
+    void refresh_music(bool initial);
+    void poll_music_prepare();
+    void start_music_extract(const std::string& disc);
+    std::string music_source_path() const;
+    void maybe_auto_extract_music();
+    const music::Track* selected_music_track() const;
+    bool start_music_track(int index);
+    void select_music_track(int index, bool autoplay);
+    void toggle_music_playback();
+    void music_next();
+    void music_prev();
+    void cycle_music_repeat();
+    void toggle_music_shuffle();
+    void set_music_volume(int volume);
+    void poll_music_end();
+    void stop_music_for_game();
+    void music_log(const std::string& line) const;
+
     void events();
     void run_script();
     void release_script_input();
@@ -203,6 +230,7 @@ private:
     void draw_language();
     void draw_chapters();
     void draw_saves();
+    void draw_music();
     void draw_bindings(std::span<const BindingRow> rows);
 
     void start_prepare(bool force);
@@ -367,11 +395,17 @@ bool Launcher::init() {
     refresh_state();
     if (!options_.disc_path.empty() && options_.disc_path.size() < disc_buffer_.size()) {
         std::snprintf(disc_buffer_.data(), disc_buffer_.size(), "%s", options_.disc_path.c_str());
+    } else if (disc_buffer_[0] == '\0') {
+        const std::string recorded = music_source_path();
+        if (!recorded.empty() && recorded.size() < disc_buffer_.size()) {
+            std::snprintf(disc_buffer_.data(), disc_buffer_.size(), "%s", recorded.c_str());
+        }
     }
     bool parsed = false;
     if (!options_.page.empty()) parsed = parse_page(options_.page, page_);
     if (!parsed) page_ = ready_ ? Page::Home : Page::Prepare;
     last_page_ = page_;
+    if (page_ == Page::Music) maybe_auto_extract_music();
     if (page_ == Page::Saves) {
         std::string ignored;
         saves_ = list_saves(options_.data_dir, &ignored);
@@ -386,6 +420,7 @@ bool Launcher::init() {
 }
 
 void Launcher::shutdown() {
+    audio_.reset();
     for (SDL_Texture*& tex : art_tex_) {
         if (tex != nullptr) SDL_DestroyTexture(tex);
         tex = nullptr;
@@ -412,6 +447,7 @@ void Launcher::refresh_state() {
     }
     chapters_ = list_chapters(options_.data_dir);
     load_art();
+    refresh_music(false);
 }
 
 void Launcher::load_art() {
@@ -450,6 +486,276 @@ void Launcher::load_art() {
         SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
         art_tex_[i] = tex;
         art_present_[i] = true;
+    }
+}
+
+// ---- music library / playback --------------------------------------------
+void Launcher::music_log(const std::string& line) const {
+    std::printf("[music] %s\n", line.c_str());
+    std::fflush(stdout);
+}
+
+const music::Track* Launcher::selected_music_track() const {
+    if (playlist_.current < 0 || playlist_.current >= static_cast<int>(music_lib_.tracks.size())) return nullptr;
+    return &music_lib_.tracks[static_cast<std::size_t>(playlist_.current)];
+}
+
+std::string Launcher::music_source_path() const {
+    if (!options_.disc_path.empty()) return options_.disc_path;
+    return music::source_from_disc_json(options_.data_dir);
+}
+
+void Launcher::refresh_music(bool initial) {
+    (void)initial;
+    music_lib_ = music::inspect_library(options_.data_dir);
+    const int count = static_cast<int>(music_lib_.tracks.size());
+    auto available = [&](int index) {
+        return index >= 0 && index < count && music_lib_.tracks[static_cast<std::size_t>(index)].available;
+    };
+    if (!music::parse_repeat_mode(cfg_.music_repeat, playlist_.repeat)) playlist_.repeat = music::RepeatMode::All;
+    playlist_.volume = std::clamp(cfg_.music_volume, 0, 100);
+    int want = playlist_.current;
+    if (!available(want)) {
+        if (available(cfg_.music_track)) {
+            want = cfg_.music_track;
+        } else {
+            want = -1;
+            for (int i = 0; i < count; ++i) {
+                if (available(i)) {
+                    want = i;
+                    break;
+                }
+            }
+        }
+    }
+    const bool order_ok = playlist_.order.size() == static_cast<std::size_t>(count) && playlist_.count == count;
+    if (!order_ok) {
+        playlist_.count = count;
+        playlist_.shuffle = cfg_.music_shuffle;
+        playlist_.reset(count, 1);
+        if (cfg_.music_shuffle) {
+            const int seed = static_cast<int>(SDL_GetTicks() & 0x7FFFFFFFu);
+            playlist_.set_shuffle(true, seed != 0 ? seed : 1, want);
+        } else {
+            playlist_.set_shuffle(false, 1, want);
+        }
+        playlist_.current = want;
+        playlist_.cursor = -1;
+        if (want >= 0) {
+            for (int i = 0; i < static_cast<int>(playlist_.order.size()); ++i) {
+                if (playlist_.order[static_cast<std::size_t>(i)] == want) {
+                    playlist_.cursor = i;
+                    break;
+                }
+            }
+            if (playlist_.cursor < 0) playlist_.cursor = 0;
+        }
+    } else {
+        playlist_.select(want);
+        if (want < 0) {
+            playlist_.current = -1;
+            playlist_.cursor = -1;
+        }
+    }
+}
+
+void Launcher::start_music_extract(const std::string& disc) {
+    if (music_prep_active_ || disc.empty()) return;
+    auto shared = std::make_shared<PrepShared>();
+    shared->running = true;
+    shared->message = T("music.extract.running");
+    music_prep_ = shared;
+    music_prep_active_ = true;
+    music_prep_seen_ = false;
+    notice_.clear();
+    error_.clear();
+    music_log("extracting library from " + disc);
+    const std::string data_dir = options_.data_dir;
+    std::thread([shared, disc, data_dir]() {
+        music::Callbacks callbacks;
+        callbacks.progress = [shared](double fraction, const std::string& label) {
+            std::lock_guard<std::mutex> guard(shared->mutex);
+            shared->fraction = static_cast<float>(fraction);
+            shared->message = label;
+        };
+        callbacks.log = [shared](const std::string& line) {
+            std::lock_guard<std::mutex> guard(shared->mutex);
+            shared->log += line;
+            shared->log.push_back('\n');
+            if (shared->log.size() > 4000) shared->log.erase(0, shared->log.size() - 4000);
+        };
+        const int code = music::extract(data_dir, disc, &callbacks);
+        std::lock_guard<std::mutex> guard(shared->mutex);
+        shared->fraction = code == 0 ? 1.0f : shared->fraction;
+        shared->ok = code == 0;
+        shared->running = false;
+        shared->finished = true;
+    }).detach();
+}
+
+void Launcher::poll_music_prepare() {
+    if (!music_prep_ || !music_prep_active_) return;
+    bool finished = false;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> guard(music_prep_->mutex);
+        finished = music_prep_->finished;
+        ok = music_prep_->ok;
+    }
+    if (!finished) return;
+    music_prep_active_ = false;
+    if (ok) {
+        notice_ = T("notice.music_extract_done");
+        music_log("library extracted");
+    } else {
+        error_ = T("notice.music_extract_failed");
+        music_log("extraction incomplete; the game remains playable");
+    }
+    refresh_music(false);
+}
+
+void Launcher::maybe_auto_extract_music() {
+    if (music_auto_attempted_) return;
+    music_auto_attempted_ = true;
+    if (!ready_ || screenshot_mode_ || music_lib_.complete || music_prep_active_) return;
+    const std::string source = music_source_path();
+    if (source.empty() || !fs::is_regular_file(source)) return;
+    music_log("existing installation: repairing/extracting music library automatically");
+    start_music_extract(source);
+}
+
+bool Launcher::start_music_track(int index) {
+    if (index < 0 || index >= static_cast<int>(music_lib_.tracks.size())) return false;
+    const music::Track& track = music_lib_.tracks[static_cast<std::size_t>(index)];
+    if (!track.available) {
+        error_ = T("notice.music_play_failed");
+        return false;
+    }
+    if (!audio_) audio_ = std::make_unique<music::MusicAudio>();
+    audio_->set_volume(static_cast<float>(std::clamp(cfg_.music_volume, 0, 100)) / 100.0f);
+    const std::string path = join(music::music_directory(options_.data_dir), track.file);
+    if (!audio_->play(path, track.format)) {
+        error_ = std::string(T("notice.music_play_failed")) + " " + audio_->error();
+        music_log("play failed: " + audio_->error());
+        return false;
+    }
+    playlist_.select(index);
+    playlist_.volume = std::clamp(cfg_.music_volume, 0, 100);
+    cfg_.music_track = index;
+    store_config();
+    error_.clear();
+    music_log("play track " + std::to_string(index) + ": " + track.title + " [" + track.source_label + "] (" +
+              music::format_time(track.duration) + ")");
+    return true;
+}
+
+void Launcher::select_music_track(int index, bool autoplay) {
+    if (index < 0 || index >= static_cast<int>(music_lib_.tracks.size())) return;
+    const music::Track& track = music_lib_.tracks[static_cast<std::size_t>(index)];
+    if (!track.available) return;
+    if (autoplay || (audio_ && (audio_->playing() || audio_->paused()))) {
+        start_music_track(index);
+        return;
+    }
+    playlist_.select(index);
+    cfg_.music_track = index;
+    store_config();
+    music_log("select track " + std::to_string(index) + ": " + track.title);
+}
+
+void Launcher::toggle_music_playback() {
+    if (!audio_) audio_ = std::make_unique<music::MusicAudio>();
+    if (audio_->playing()) {
+        audio_->pause();
+        music_log("pause");
+        return;
+    }
+    if (audio_->paused()) {
+        audio_->resume();
+        music_log("resume");
+        return;
+    }
+    int index = playlist_.current;
+    if (index < 0 || index >= static_cast<int>(music_lib_.tracks.size()) ||
+        !music_lib_.tracks[static_cast<std::size_t>(index)].available) {
+        index = -1;
+        for (int i = 0; i < static_cast<int>(music_lib_.tracks.size()); ++i) {
+            if (music_lib_.tracks[static_cast<std::size_t>(i)].available) {
+                index = i;
+                break;
+            }
+        }
+    }
+    if (index >= 0) {
+        start_music_track(index);
+    } else {
+        error_ = T("music.empty");
+    }
+}
+
+void Launcher::music_next() {
+    if (playlist_.count <= 0) return;
+    const int next = playlist_.next_manual();
+    if (next >= 0) start_music_track(next);
+}
+
+void Launcher::music_prev() {
+    if (playlist_.count <= 0) return;
+    const int prev = playlist_.prev_manual();
+    if (prev >= 0) start_music_track(prev);
+}
+
+void Launcher::cycle_music_repeat() {
+    switch (playlist_.repeat) {
+        case music::RepeatMode::Off: playlist_.repeat = music::RepeatMode::All; break;
+        case music::RepeatMode::All: playlist_.repeat = music::RepeatMode::One; break;
+        case music::RepeatMode::One: playlist_.repeat = music::RepeatMode::Off; break;
+    }
+    cfg_.music_repeat = music::repeat_mode_id(playlist_.repeat);
+    store_config();
+    music_log(std::string("repeat mode: ") + cfg_.music_repeat);
+}
+
+void Launcher::toggle_music_shuffle() {
+    const bool next = !playlist_.shuffle;
+    const int seed = static_cast<int>(SDL_GetTicks() & 0x7FFFFFFFu);
+    playlist_.set_shuffle(next, seed != 0 ? seed : 1, playlist_.current);
+    cfg_.music_shuffle = next;
+    store_config();
+    music_log(std::string("shuffle: ") + (next ? "on" : "off"));
+}
+
+void Launcher::set_music_volume(int volume) {
+    const int clamped = std::clamp(volume, 0, 100);
+    cfg_.music_volume = clamped;
+    playlist_.volume = clamped;
+    if (audio_) audio_->set_volume(static_cast<float>(clamped) / 100.0f);
+    store_config();
+}
+
+void Launcher::poll_music_end() {
+    if (!audio_ || !audio_->finished()) return;
+    audio_->clear_finished();
+    if (playlist_.count <= 0) {
+        audio_->stop();
+        return;
+    }
+    const int next = playlist_.on_finished();
+    if (next < 0) {
+        audio_->stop();
+        music_log("playlist ended");
+        return;
+    }
+    start_music_track(next);
+}
+
+void Launcher::stop_music_for_game() {
+    if (audio_ && (audio_->playing() || audio_->paused() || audio_->has_track())) {
+        audio_->stop();
+        audio_->shutdown();
+        music_log("stopped before launching game");
+    } else if (audio_) {
+        audio_->shutdown();
     }
 }
 
@@ -541,6 +847,7 @@ void Launcher::events() {
     }
     poll_picked_disc();
     poll_prepare();
+    poll_music_prepare();
 }
 
 void Launcher::release_script_input() {
@@ -617,6 +924,43 @@ void Launcher::run_script() {
         int frames = 8;
         if (token.rfind("wait:", 0) == 0) frames = std::max(1, std::atoi(token.c_str() + 5));
         cooldown_frames_ = frames;
+    } else if (token == "music:play") {
+        toggle_music_playback();
+        cooldown_frames_ = 1;
+    } else if (token == "music:next") {
+        music_next();
+        cooldown_frames_ = 1;
+    } else if (token == "music:prev") {
+        music_prev();
+        cooldown_frames_ = 1;
+    } else if (token == "music:repeat") {
+        cycle_music_repeat();
+        cooldown_frames_ = 1;
+    } else if (token == "music:shuffle") {
+        toggle_music_shuffle();
+        cooldown_frames_ = 1;
+    } else if (token.rfind("music:volume:", 0) == 0) {
+        set_music_volume(std::atoi(token.c_str() + 13));
+        cooldown_frames_ = 1;
+    } else if (token.rfind("music:select:", 0) == 0) {
+        select_music_track(std::atoi(token.c_str() + 13), false);
+        cooldown_frames_ = 1;
+    } else if (token.rfind("music:seek:", 0) == 0) {
+        if (audio_ && audio_->has_track()) audio_->seek(std::atof(token.c_str() + 11));
+        cooldown_frames_ = 1;
+    } else if (token.rfind("delay:", 0) == 0) {
+        const int ms = std::max(1, std::atoi(token.c_str() + 6));
+        const Uint64 start = SDL_GetTicks();
+        while (SDL_GetTicks() - start < static_cast<Uint64>(ms)) {
+            SDL_Delay(10);
+            if (audio_) {
+                audio_->pump();
+                poll_music_end();
+            }
+        }
+        cooldown_frames_ = 1;
+    } else if (token == "quit") {
+        running_ = false;
     } else if (token.rfind("pad:", 0) == 0) {
         const std::string button = token.substr(4);
         int code = -1;
@@ -763,6 +1107,52 @@ void centered_text(ImDrawList* d, ImFont* font, float size, float cx, float y, I
     d->AddText(font, height, ImVec2(cx - width * 0.5f, y), color, text);
 }
 
+float calc_wrapped_height(float font_size, const std::string& text, float wrap_width) {
+    if (text.empty()) return 0.0f;
+    ImFont* font = ImGui::GetFont();
+    if (font == nullptr) return font_size;
+    const float width = wrap_width > 24.0f ? wrap_width : 24.0f;
+    return font->CalcTextSizeA(font_size, 100000.0f, width, text.c_str()).y * 1.24f;
+}
+
+// Draws *text* with word wrap into a window draw list and returns the drawn
+// height. Manual drawing keeps wrapped titles/composers inside playlist rows
+// from being clipped, even for very long names.
+float draw_wrapped(ImDrawList* d, float font_size, ImVec2 pos, ImU32 color, const std::string& text, float wrap_width) {
+    ImFont* font = ImGui::GetFont();
+    if (font == nullptr || text.empty()) return 0.0f;
+    const float width = wrap_width > 24.0f ? wrap_width : 24.0f;
+    const float line_h = font_size * 1.24f;
+    float y = pos.y;
+    const char* start = text.c_str();
+    const char* end = start + text.size();
+    while (start < end) {
+        const char* seg_end = start;
+        while (seg_end < end && *seg_end != '\n') ++seg_end;
+        const char* p = start;
+        if (p == seg_end) {
+            y += line_h;
+        }
+        while (p < seg_end) {
+            while (p < seg_end && (*p == ' ' || *p == '\t' || *p == '\r')) ++p;
+            if (p >= seg_end) break;
+            const char* wrap = font->CalcWordWrapPosition(font_size, p, seg_end, width);
+            if (wrap <= p) wrap = p + 1;
+            if (wrap < seg_end && *wrap == ' ') ++wrap;
+            std::string line(p, wrap);
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) line.pop_back();
+            if (!line.empty()) {
+                d->AddText(font, font_size, ImVec2(pos.x, y), color, line.c_str());
+                y += line_h;
+            }
+            p = wrap;
+        }
+        if (seg_end >= end) break;
+        start = seg_end + 1;
+    }
+    return y - pos.y;
+}
+
 void Launcher::draw_backdrop(ImVec2 size, float split) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetWindowPos();
@@ -879,6 +1269,22 @@ void draw_icon(ImDrawList* d, ImVec2 center, const char* icon, ImU32 color, bool
     (void)enabled;
     if (std::strcmp(icon, "play") == 0) {
         d->AddTriangleFilled(ImVec2(x - 5, y - 8), ImVec2(x - 5, y + 8), ImVec2(x + 7, y), color);
+    } else if (std::strcmp(icon, "pause") == 0) {
+        d->AddRectFilled(ImVec2(x - 6, y - 8), ImVec2(x - 2, y + 8), color);
+        d->AddRectFilled(ImVec2(x + 2, y - 8), ImVec2(x + 6, y + 8), color);
+    } else if (std::strcmp(icon, "prev") == 0) {
+        d->AddRectFilled(ImVec2(x - 9, y - 7), ImVec2(x - 6, y + 7), color);
+        d->AddTriangleFilled(ImVec2(x - 1, y - 7), ImVec2(x - 1, y + 7), ImVec2(x - 7, y), color);
+        d->AddTriangleFilled(ImVec2(x + 7, y - 7), ImVec2(x + 7, y + 7), ImVec2(x + 1, y), color);
+    } else if (std::strcmp(icon, "next") == 0) {
+        d->AddRectFilled(ImVec2(x + 6, y - 7), ImVec2(x + 9, y + 7), color);
+        d->AddTriangleFilled(ImVec2(x + 1, y - 7), ImVec2(x + 1, y + 7), ImVec2(x + 7, y), color);
+        d->AddTriangleFilled(ImVec2(x - 7, y - 7), ImVec2(x - 7, y + 7), ImVec2(x - 1, y), color);
+    } else if (std::strcmp(icon, "music") == 0) {
+        d->AddCircleFilled(ImVec2(x - 3.5f, y + 5), 3.6f, color);
+        d->AddLine(ImVec2(x, y + 5), ImVec2(x, y - 8.5f), color, 1.8f);
+        d->AddLine(ImVec2(x, y - 8.5f), ImVec2(x + 6.5f, y - 5.5f), color, 1.8f);
+        d->AddLine(ImVec2(x + 6.5f, y - 5.5f), ImVec2(x + 6.5f, y - 1.5f), color, 1.8f);
     } else if (std::strcmp(icon, "continue") == 0) {
         d->AddCircle(ImVec2(x, y), 8, color, 22, 1.6f);
         d->AddLine(ImVec2(x, y), ImVec2(x, y - 5), color, 1.6f);
@@ -974,6 +1380,11 @@ void Launcher::handle_menu(MenuId id) {
             saves_ = list_saves(options_.data_dir, &ignored);
             break;
         }
+        case MenuId::Music:
+            set_page(Page::Music);
+            refresh_music(false);
+            maybe_auto_extract_music();
+            break;
         case MenuId::Quit: running_ = false; break;
     }
 }
@@ -1205,6 +1616,295 @@ void Launcher::draw_saves() {
     (void)gold;
 }
 
+const char* music_credit_key(const std::string& status) {
+    if (status == "confirmed") return "music.credit.confirmed";
+    if (status == "main-theme") return "music.credit.main_theme";
+    if (status == "arrangement") return "music.credit.arrangement";
+    if (status == "collective") return "music.credit.collective";
+    if (status == "unconfirmed") return "music.credit.unconfirmed";
+    return nullptr;
+}
+
+void Launcher::draw_music() {
+    const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
+    const ImVec4 ivory(0.97f, 0.96f, 0.96f, 1.0f);
+
+    if (!notice_.empty()) ImGui::TextColored(gold, "%s", notice_.c_str());
+    if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
+
+    // ---- library status / extraction panel (incomplete or missing) --------
+    if (music_lib_.complete) {
+        char count_line[128];
+        std::snprintf(count_line, sizeof(count_line), T("music.library.count"), music_lib_.valid_tracks);
+        ImGui::TextColored(ash, "%s", count_line);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text, ash);
+        ImGui::TextWrapped("%s", T("music.extract.intro"));
+        ImGui::PopStyleColor();
+        if (music_lib_.present && music_lib_.valid_tracks > 0) {
+            char partial[192];
+            std::snprintf(partial, sizeof(partial), T("music.library.partial"), music_lib_.valid_tracks,
+                          music_lib_.total_tracks);
+            ImGui::PushStyleColor(ImGuiCol_Text, gold);
+            ImGui::TextWrapped("%s", partial);
+            ImGui::PopStyleColor();
+        }
+        if (!ready_) {
+            ImGui::TextWrapped("%s", T("status.unprepared"));
+        } else {
+            ImGui::TextUnformatted(T("prepare.disc_label"));
+            const bool editable = !music_prep_active_;
+            ImGui::BeginDisabled(!editable);
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ImGui::InputText("##music_disc", disc_buffer_.data(), disc_buffer_.size())) {
+                disc_buffer_[disc_buffer_.size() - 1] = '\0';
+            }
+            if (disc_buffer_[0] == '\0') ImGui::TextDisabled("%s", T("prepare.none"));
+            ImGui::PushStyleColor(ImGuiCol_Text, ash);
+            ImGui::TextWrapped("%s", T("prepare.manual_hint"));
+            ImGui::PopStyleColor();
+            if (ImGui::Button(T("prepare.choose"), ImVec2(-1.0f, 32.0f))) {
+                static const SDL_DialogFileFilter filters[2] = {{"Wachenröder disc", "chd;cue;bin;iso"},
+                                                                {"All files", "*"}};
+                SDL_ShowOpenFileDialog(on_disc_picked, nullptr, win_, filters, 2, nullptr, false);
+            }
+            const bool can_extract = disc_buffer_[0] != '\0' && !music_prep_active_;
+            ImGui::Spacing();
+            if (action_button(T("music.extract.start"), "music", true, 42.0f, can_extract)) {
+                start_music_extract(std::string(disc_buffer_.data()));
+            }
+            ImGui::EndDisabled();
+            if (music_prep_active_) {
+                float fraction = 0.0f;
+                std::string message;
+                std::string log;
+                if (music_prep_ != nullptr) {
+                    std::lock_guard<std::mutex> guard(music_prep_->mutex);
+                    fraction = music_prep_->fraction;
+                    message = music_prep_->message;
+                    log = music_prep_->log;
+                }
+                ImGui::Spacing();
+                ImGui::TextColored(gold, "%s", T("music.extract.running"));
+                ImGui::ProgressBar(std::clamp(fraction, 0.0f, 1.0f), ImVec2(-1.0f, 0.0f));
+                if (!message.empty()) ImGui::TextUnformatted(message.c_str());
+                if (!log.empty()) {
+                    std::string tail = log;
+                    if (tail.size() > 900) tail = tail.substr(tail.size() - 900);
+                    ImGui::Separator();
+                    ImGui::TextWrapped("%s", tail.c_str());
+                }
+            }
+        }
+    }
+
+    // ---- now playing / controls --------------------------------------------
+    const music::Track* track = selected_music_track();
+    if (track != nullptr) {
+        if (music_lib_.usable) ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.05f, 0.05f, 0.94f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 3.0f));
+        ImGui::BeginChild("music_now_card", ImVec2(0.0f, 0.0f),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened, 0);
+        const bool playing = audio_ && audio_->playing();
+        const bool paused = audio_ && audio_->paused();
+        const char* caption_key = playing ? "music.caption.playing" : (paused ? "music.caption.paused" : "music.caption.selected");
+        ImGui::PushFont(ImGui::GetFont(), 15.5f);
+        ImGui::TextColored(gold, "%s", T(caption_key));
+        ImGui::PopFont();
+
+        ImGui::PushFont(display_font_ != nullptr ? display_font_ : ImGui::GetFont(), 22.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, gold);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(track->title.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+
+        std::string source_line = track->source_label;
+        if (track->album_track > 0) source_line += "  ·  MJCA-00028 nº " + std::to_string(track->album_track);
+        const std::string composer_line =
+            std::string(T("music.composer")) + ": " +
+            (track->composer.empty() ? std::string(T("music.unknown_composer")) : track->composer);
+        ImGui::PushFont(ImGui::GetFont(), 14.8f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ash);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(source_line.c_str());
+        ImGui::PopStyleColor();
+        ImGui::PushStyleColor(ImGuiCol_Text, ivory);
+        ImGui::TextUnformatted(composer_line.c_str());
+        ImGui::PopStyleColor();
+        if (const char* credit_key = music_credit_key(track->credit_status)) {
+            ImGui::PushFont(ImGui::GetFont(), 13.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, ash);
+            ImGui::TextUnformatted(T(credit_key));
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::PopFont();
+
+        const double duration = track->duration > 0.0 ? track->duration : (audio_ ? audio_->duration() : 0.0);
+        double position = (audio_ && audio_->has_track()) ? audio_->position() : 0.0;
+        position = std::clamp(position, 0.0, std::max(duration, 0.0));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(music::format_time(position).c_str());
+        ImGui::SameLine();
+        const float time_w = 46.0f;
+        float slider_w = ImGui::GetContentRegionAvail().x - time_w - 8.0f;
+        if (slider_w < 80.0f) slider_w = 80.0f;
+        ImGui::SetNextItemWidth(slider_w);
+        float value = static_cast<float>(position);
+        const float max_value = static_cast<float>(std::max(duration, 0.1));
+        if (ImGui::SliderFloat("##music_progress", &value, 0.0f, max_value, "",
+                               ImGuiSliderFlags_NoRoundToFormat | ImGuiSliderFlags_AlwaysClamp)) {
+            if (audio_ && audio_->has_track()) audio_->seek(static_cast<double>(value));
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(music::format_time(duration).c_str());
+
+        const auto control = [&](const char* id, const char* label, bool primary, float width, float font_size) -> bool {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 6.0f));
+            if (primary) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.94f, 0.78f, 0.53f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.88f, 0.68f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.82f, 0.65f, 0.38f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.04f, 0.05f, 0.05f, 1.0f));
+            }
+            ImGui::PushFont(ImGui::GetFont(), font_size);
+            // Hidden label + stable ID: the visible text changes (Reproduzir /
+            // Pausar, repeat/shuffle states) without losing keyboard focus.
+            const bool pressed = ImGui::Button(id, ImVec2(width, 30.0f));
+            ImFont* font = ImGui::GetFont();
+            const float fs = ImGui::GetFontSize();
+            const ImVec2 a = ImGui::GetItemRectMin();
+            const ImVec2 b = ImGui::GetItemRectMax();
+            const ImVec2 text_size = font->CalcTextSizeA(fs, 10000.0f, 0.0f, label);
+            const ImVec2 text_pos(a.x + (b.x - a.x - text_size.x) * 0.5f, a.y + (b.y - a.y - text_size.y) * 0.5f);
+            ImGui::GetWindowDrawList()->AddText(font, fs, text_pos,
+                                                 primary ? IM_COL32(15, 17, 17, 255) : C(kGold), label);
+            ImGui::PopFont();
+            if (primary) ImGui::PopStyleColor(4);
+            ImGui::PopStyleVar();
+            return pressed;
+        };
+
+        const float gap = 8.0f;
+        float avail_w = ImGui::GetContentRegionAvail().x;
+        if (avail_w < 180.0f) avail_w = 180.0f;
+        const float third = (avail_w - gap * 2.0f) / 3.0f;
+        if (control("##music_prev", T("music.prev"), false, third, 15.5f)) music_prev();
+        ImGui::SameLine(0.0f, gap);
+        if (control("##music_play", playing ? T("music.pause") : T("music.play"), true, third, 15.5f)) {
+            toggle_music_playback();
+        }
+        ImGui::SameLine(0.0f, gap);
+        if (control("##music_next", T("music.next"), false, third, 15.5f)) music_next();
+
+        ImGui::Spacing();
+        const char* repeat_key = playlist_.repeat == music::RepeatMode::Off   ? "music.repeat.off_label"
+                                 : playlist_.repeat == music::RepeatMode::One ? "music.repeat.one_label"
+                                                                             : "music.repeat.all_label";
+        const float half = (avail_w - gap) / 2.0f;
+        if (control("##music_repeat", T(repeat_key), false, half, 13.8f)) cycle_music_repeat();
+        ImGui::SameLine(0.0f, gap);
+        if (control("##music_shuffle",
+                    T(playlist_.shuffle ? "music.shuffle.on_label" : "music.shuffle.off_label"), false, half, 13.8f)) {
+            toggle_music_shuffle();
+        }
+
+        ImGui::Spacing();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushFont(ImGui::GetFont(), 14.5f);
+        ImGui::Text("%s: %d%%", T("music.volume"), cfg_.music_volume);
+        ImGui::PopFont();
+        ImGui::SameLine();
+        float volume_w = ImGui::GetContentRegionAvail().x;
+        if (volume_w < 80.0f) volume_w = 80.0f;
+        ImGui::SetNextItemWidth(volume_w);
+        int volume = cfg_.music_volume;
+        if (ImGui::SliderInt("##music_volume", &volume, 0, 100, "")) set_music_volume(volume);
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    } else {
+        ImGui::TextWrapped("%s", T("music.empty"));
+    }
+
+    // ---- playlist -----------------------------------------------------------
+    ImGui::Spacing();
+    ImGui::TextColored(gold, "%s", T("music.playlist"));
+    ImGui::SameLine();
+    ImGui::TextDisabled("(%d)", static_cast<int>(music_lib_.tracks.size()));
+    float remaining = ImGui::GetContentRegionAvail().y;
+    const float list_h = remaining > 176.0f ? remaining - 62.0f : 114.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 6.0f));
+    ImGui::BeginChild("music_list", ImVec2(0.0f, list_h),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened, 0);
+    for (std::size_t i = 0; i < music_lib_.tracks.size(); ++i) {
+        const music::Track& item = music_lib_.tracks[i];
+        if (item.category == music::TrackCategory::ShortCue &&
+            (i == 0 || music_lib_.tracks[i - 1].category != music::TrackCategory::ShortCue)) {
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Text, gold);
+            ImGui::TextWrapped("%s", T("music.short_section"));
+            ImGui::PopStyleColor();
+            ImGui::Separator();
+        }
+        const float width = ImGui::GetContentRegionAvail().x;
+        const float pad_x = 8.0f, pad_y = 5.0f;
+        const float num_w = 32.0f, dur_w = 48.0f;
+        const float text_w = std::max(80.0f, width - num_w - dur_w - pad_x * 2.0f - 4.0f);
+        const float title_size = 16.5f, comp_size = 13.5f;
+        const std::string composer_text = item.composer.empty() ? T("music.unknown_composer") : item.composer;
+        const float title_h = calc_wrapped_height(title_size, item.title, text_w);
+        const float comp_h = calc_wrapped_height(comp_size, composer_text, text_w);
+        const float row_h = std::max(38.0f, pad_y * 2.0f + title_h + 1.0f + comp_h);
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
+        const bool selected = static_cast<int>(i) == playlist_.current;
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.24f, 0.17f, 0.13f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.29f, 0.21f, 0.16f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.29f, 0.21f, 0.16f, 1.0f));
+        const bool pressed = ImGui::Selectable("##track", selected, ImGuiSelectableFlags_AllowDoubleClick,
+                                               ImVec2(width, row_h));
+        if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) {
+            // Center the keyboard-focused row so tall wrapped titles/composers
+            // are never clipped by the playlist viewport edge.
+            ImGui::SetScrollHereY(0.5f);
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::PopID();
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        if (selected) {
+            d->AddRect(pos, ImVec2(pos.x + width, pos.y + row_h), C(kBrass, 160), 2.0f, 0, 1.0f);
+            draw_jewel(d, pos.x + 7.0f, pos.y + row_h * 0.5f, 3.5f, C(kGold));
+        }
+        char number[16];
+        std::snprintf(number, sizeof(number), "%d", static_cast<int>(i) + 1);
+        ImFont* font = ImGui::GetFont();
+        const float num_text_w = font->CalcTextSizeA(15.0f, 10000.0f, 0.0f, number).x;
+        d->AddText(font, 15.0f, ImVec2(pos.x + pad_x + (num_w - 8.0f - num_text_w), pos.y + pad_y + 1.0f),
+                   C(selected ? kGold : kAsh, 220), number);
+        const ImU32 title_color = !item.available ? C(kAsh, 130) : (selected ? C(kGold) : C(kIvory));
+        float y = pos.y + pad_y;
+        y += draw_wrapped(d, title_size, ImVec2(pos.x + pad_x + num_w, y), title_color, item.title, text_w);
+        draw_wrapped(d, comp_size, ImVec2(pos.x + pad_x + num_w, y + 1.0f), C(kAsh, item.available ? 230 : 130),
+                     composer_text, text_w);
+        const std::string duration_text = music::format_time(item.duration);
+        const float dur_text_w = font->CalcTextSizeA(15.0f, 10000.0f, 0.0f, duration_text.c_str()).x;
+        d->AddText(font, 15.0f, ImVec2(pos.x + width - dur_w + (dur_w - dur_text_w - 4.0f), pos.y + pad_y + 1.0f),
+                   C(kAsh, item.available ? 205 : 130), duration_text.c_str());
+        if (pressed && item.available) start_music_track(static_cast<int>(i));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    if (music_lib_.tracks.empty()) ImGui::TextWrapped("%s", T("music.empty"));
+}
+
 void Launcher::menu() {
     poll_prepare();
     ImGui_ImplSDLRenderer3_NewFrame();
@@ -1251,6 +1951,7 @@ void Launcher::menu() {
         case Page::Language: draw_language(); break;
         case Page::Chapters: draw_chapters(); break;
         case Page::Saves: draw_saves(); break;
+        case Page::Music: draw_music(); break;
     }
     ImGui::Spacing();
     ImGui::Separator();
@@ -1324,6 +2025,9 @@ bool Launcher::launch_game(bool continue_save) {
     cargs.reserve(args.size() + 1);
     for (const std::string& arg : args) cargs.push_back(arg.c_str());
     cargs.push_back(nullptr);
+    // Stop launcher music and release the audio device before the game starts
+    // so the two never overlap.
+    stop_music_for_game();
     SDL_HideWindow(win_);
     SDL_Process* process = SDL_CreateProcess(cargs.data(), false);
     if (process == nullptr) {
@@ -1351,6 +2055,10 @@ void Launcher::loop() {
         const Uint64 frame_start = SDL_GetTicks();
         events();
         run_script();
+        if (audio_) {
+            audio_->pump();
+            poll_music_end();
+        }
         if (screenshot_mode_ && script_done_ && !capture_issued_) ++settle_frames_;
         bool captured = false;
         draw_frame(captured);

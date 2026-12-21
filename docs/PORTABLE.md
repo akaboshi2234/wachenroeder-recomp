@@ -62,11 +62,23 @@ If you omit `--data`, the data directory is chosen in this order:
    byte-identical to `tools/recomp/lift.py`.
 6. **Compile** — builds `libwachblocks.so` (Linux) or `wachblocks.dll`
    (Windows) with the system compiler or bundled Zig; the log is `compile.log`.
-7. Writes `disc.json` and finally the `complete` marker.
+7. **Extract disc artwork** — captures title/prologue/scene PPMs into
+   `<data>/launcher/art/` (warning-only).
+8. **Extract music** — reads `BGM.ACX` from `track1.iso` (51 main CRI ADX streams +
+   41 short cues) and the three CD-DA music tracks (3–5) into `<data>/music/` as
+   reusable ADX/WAV files plus `manifest.json` and the `complete` marker
+   (warning-only; the game remains playable if this fails). Re-running is resumable:
+   valid files are kept and missing/corrupt ones are rebuilt. `--extract-music`
+   runs this step alone; an existing prepared directory without `music/` is upgraded
+   automatically on the next `--prepare` or when the launcher's Música page opens.
+9. Writes `disc.json` (including `music_complete`, `music_tracks_valid`,
+   `music_tracks_total`, `music_dir`) and finally the `complete` marker.
 
 A prepared data directory is reused: running `--prepare` again prints
-`progress 1 Ready` without touching the marker. Pass `--force` (or remove the
-`complete` marker) to rebuild.
+`progress 1 Ready` without touching the marker (it still checks the music library
+and extracts it if missing/incomplete). Pass `--force` (or remove the
+`complete` marker) to rebuild. Music details, the real disc formats, credits and
+pending attributions are documented in `docs/music.md`.
 
 ## Play
 
@@ -104,8 +116,9 @@ game-derived, stay inside your private data directory and are never packaged.
 ├── libwachblocks.so          compiled block module (wachblocks.dll on Windows)
 ├── compile.log               compiler output
 ├── saves/                    backup RAM / saves
-├── launcher.json             launcher preferences (UI/game language, fullscreen)
+├── launcher.json             launcher preferences (UI/game language, fullscreen, music volume/repeat/shuffle/track)
 ├── launcher/art/             title.ppm, prologue.ppm, scene.ppm captured from your disc
+├── music/                    private music library (manifest.json, complete, tracks/*.adx|*.wav)
 └── work/                     baseline_trace.jsonl, fallback.jsonl, blocks.json
 ```
 

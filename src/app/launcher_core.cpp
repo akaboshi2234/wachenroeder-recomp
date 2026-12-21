@@ -34,12 +34,13 @@ const char* page_id(Page page) {
         case Page::Language: return "language";
         case Page::Chapters: return "chapters";
         case Page::Saves: return "saves";
+        case Page::Music: return "music";
     }
     return "home";
 }
 
 bool parse_page(const std::string& id, Page& out) {
-    const std::array<std::pair<const char*, Page>, 7> table = {{
+    const std::array<std::pair<const char*, Page>, 8> table = {{
         {"home", Page::Home},
         {"prepare", Page::Prepare},
         {"settings", Page::Settings},
@@ -47,6 +48,7 @@ bool parse_page(const std::string& id, Page& out) {
         {"language", Page::Language},
         {"chapters", Page::Chapters},
         {"saves", Page::Saves},
+        {"music", Page::Music},
     }};
     for (const auto& [name, page] : table) {
         if (id == name) {
@@ -66,6 +68,7 @@ const char* page_title_key(Page page) {
         case Page::Language: return "menu.language";
         case Page::Chapters: return "menu.chapters";
         case Page::Saves: return "menu.saves";
+        case Page::Music: return "menu.music";
     }
     return "home.title";
 }
@@ -74,6 +77,7 @@ const char* menu_label_key(MenuId id) {
     switch (id) {
         case MenuId::Play: return "menu.play";
         case MenuId::Continue: return "menu.continue";
+        case MenuId::Music: return "menu.music";
         case MenuId::Settings: return "menu.settings";
         case MenuId::Controls: return "menu.controls";
         case MenuId::Language: return "menu.language";
@@ -85,9 +89,10 @@ const char* menu_label_key(MenuId id) {
 }
 
 std::span<const MenuEntry> home_menu() {
-    static constexpr std::array<MenuEntry, 8> kEntries = {{
+    static constexpr std::array<MenuEntry, 9> kEntries = {{
         {MenuId::Play, "menu.play", "play", true},
         {MenuId::Continue, "menu.continue", "continue", false},
+        {MenuId::Music, "menu.music", "music", false},
         {MenuId::Settings, "menu.settings", "settings", false},
         {MenuId::Controls, "menu.controls", "controls", false},
         {MenuId::Language, "menu.language", "language", false},
@@ -133,6 +138,7 @@ const Translation kTranslations[] = {
     {"brand.subtitle", "R E C O M P I L A D O", "R E C O M P I L E D", "リコンパイル版"},
     {"menu.play", "Jogar", "Play", "プレイ"},
     {"menu.continue", "Continuar", "Continue", "続きから"},
+    {"menu.music", "Música", "Music", "音楽"},
     {"menu.settings", "Configurações", "Settings", "設定"},
     {"menu.controls", "Controles", "Controls", "操作"},
     {"menu.language", "Idioma", "Language", "言語"},
@@ -273,6 +279,78 @@ const Translation kTranslations[] = {
     {"notice.continue_missing", "Nenhuma partida salva para continuar.", "No saved game to continue from.", "続きから再開するセーブデータがありません。"},
     {"notice.prepare_failed", "A preparação falhou. Veja as últimas linhas do registro.", "Preparation failed. See the last log lines.",
      "準備に失敗しました。ログの最後を確認してください。"},
+    {"prepare.phase.music", "Extraindo músicas do disco", "Extracting music from disc", "ディスクから音楽を抽出中"},
+    {"music.caption.playing", "Tocando agora", "Now playing", "再生中"},
+    {"music.caption.paused", "Pausado", "Paused", "一時停止"},
+    {"music.caption.selected", "Selecionada", "Selected", "選択中"},
+    {"music.composer", "Compositor(es)", "Composer(s)", "作曲"},
+    {"music.unknown_composer", "Não confirmado", "Unconfirmed", "未確認"},
+    {"music.play", "Reproduzir", "Play", "再生"},
+    {"music.pause", "Pausar", "Pause", "一時停止"},
+    {"music.prev", "Anterior", "Previous", "前へ"},
+    {"music.next", "Próxima", "Next", "次へ"},
+    {"music.repeat.off_label", "Repetir: desligada", "Repeat: off", "リピート：オフ"},
+    {"music.repeat.all_label", "Repetir: todas", "Repeat: all", "リピート：すべて"},
+    {"music.repeat.one_label", "Repetir: uma", "Repeat: one", "リピート：1曲"},
+    {"music.shuffle.off_label", "Aleatório: desligado", "Shuffle: off", "シャッフル：オフ"},
+    {"music.shuffle.on_label", "Aleatório: ligado", "Shuffle: on", "シャッフル：オン"},
+    {"music.volume", "Volume", "Volume", "音量"},
+    {"music.volume_fmt", "Volume: %d%%", "Volume: %d%%", "音量：%d%%"},
+    {"music.playlist", "Playlist", "Playlist", "プレイリスト"},
+    {"music.playlist_hint",
+     "Setas / D-pad: percorrer e ajustar controles    Enter / A: tocar a faixa    Esc / B: voltar",
+     "Arrows / D-pad: browse and adjust controls    Enter / A: play the track    Esc / B: back",
+     "方向キー / D-pad: 移動・調整    Enter / A: 曲を再生    Esc / B: 戻る"},
+    {"music.short_section", "Faixas curtas do arquivo BGM (sem título oficial)",
+     "Short cues from the BGM archive (no official title)", "BGM ファイルの短い曲（公式タイトルなし）"},
+    {"music.empty", "Nenhuma música na playlist. Extraia as músicas da sua cópia original para começar.",
+     "No music in the playlist yet. Extract the music from your own disc copy to start.",
+     "プレイリストに曲がありません。お持ちのディスクから音楽を抽出してください。"},
+    {"music.selected_hint", "Escolha uma faixa e pressione Enter ou A para tocar.",
+     "Choose a track and press Enter or A to play it.", "曲を選んで Enter / A で再生します。"},
+    {"music.library.count", "%d faixas disponíveis na biblioteca local", "%d tracks available in the local library",
+     "ローカルライブラリに %d 曲あります"},
+    {"music.library.partial", "Biblioteca incompleta: %d de %d faixas disponíveis. Extraia ou repare pela sua cópia original.",
+     "Incomplete library: %d of %d tracks available. Extract or repair it from your own disc copy.",
+     "ライブラリが不完全です：%d / %d 曲利用可能。ディスクから抽出・修復してください。"},
+    {"music.extract.intro",
+     "A biblioteca local é extraída da sua cópia original: 51 faixas de BGM em CRI ADX (BGM.ACX), 41 faixas curtas do "
+     "mesmo arquivo e 3 músicas CD-DA (faixas 3–5). Vozes (VOICE.ACX), efeitos (SE_ALL/SOUND.HED) e o aviso CD-DA "
+     "(faixa 2) ficam de fora; não há música sequenciada neste título. Tudo fica na sua pasta de dados privada, nunca "
+     "no Git nem no pacote.",
+     "The local library is extracted from your own disc copy: 51 BGM tracks in CRI ADX (BGM.ACX), 41 short cues from "
+     "the same archive and 3 CD-DA songs (tracks 3–5). Voices (VOICE.ACX), effects (SE_ALL/SOUND.HED) and the CD-DA "
+     "warning (track 2) are left out; this title has no sequenced music. Everything stays in your private data "
+     "folder, never in Git or the package.",
+     "ローカルライブラリはお持ちのディスクから抽出します：CRI ADX の BGM 51 曲（BGM.ACX）、同ファイルの短い曲 41 曲、"
+     "CD-DA の曲 3 曲（トラック 3～5）。ボイス（VOICE.ACX）、効果音（SE_ALL/SOUND.HED）、CD 警告（トラック 2）は含めません。"
+     "この作品にシーケンス音楽はありません。データは非公開フォルダのみに保存され、Git やパッケージには入りません。"},
+    {"music.extract.running", "Extraindo músicas do disco…", "Extracting music from disc…", "ディスクから音楽を抽出中…"},
+    {"music.extract.start", "Extrair músicas do disco", "Extract music from disc", "ディスクから音楽を抽出"},
+    {"music.extract.done", "Músicas extraídas. A playlist está pronta.", "Music extracted. The playlist is ready.",
+     "音楽を抽出しました。プレイリストの準備ができました。"},
+    {"music.credit.confirmed", "Crédito oficial por faixa: Ian McDonald (lista de faixas do disco, Sega Retro)",
+     "Official per-track credit: Ian McDonald (game-disc track list, Sega Retro)",
+     "公式クレジット（曲別）：Ian McDonald（ゲームディスクのトラックリスト、Sega Retro）"},
+    {"music.credit.main_theme",
+     "Tema principal: Ian McDonald (créditos do jogo); título da OST associado por ordem/duração",
+     "Main theme: Ian McDonald (game credits); OST title matched by order/duration",
+     "メインテーマ：Ian McDonald（ゲームクレジット）。タイトルは順序・長さによる対応"},
+    {"music.credit.arrangement",
+     "Arranjo do Prelúdio BWV 846 de J. S. Bach; arranjador não nomeado; título associado por ordem/duração",
+     "Arrangement of J. S. Bach's Prelude BWV 846; arranger unnamed; title matched by order/duration",
+     "J. S. バッハ BWV 846 の編曲。編曲者不明。タイトルは順序・長さによる対応"},
+    {"music.credit.collective",
+     "Crédito coletivo de BGM; título da OST associado por ordem/duração, não é mapa oficial por faixa",
+     "Collective BGM credit; OST title matched by order/duration, not an official per-track map",
+     "BGM の集合クレジット。タイトルは順序・長さによる対応で、公式の曲別対応表ではありません"},
+    {"music.credit.unconfirmed", "Título e crédito não confirmados nas fontes oficiais",
+     "Title and credit not confirmed in official sources", "タイトルとクレジットは公式情報で未確認です"},
+    {"notice.music_play_failed", "Não foi possível reproduzir a faixa.", "Could not play the track.",
+     "曲を再生できませんでした。"},
+    {"notice.music_extract_failed", "A extração das músicas falhou. O jogo continua funcionando normalmente.",
+     "Music extraction failed. The game keeps working normally.", "音楽の抽出に失敗しました。ゲームは通常どおり動作します。"},
+    {"notice.music_extract_done", "Músicas extraídas com sucesso.", "Music extracted successfully.", "音楽を抽出しました。"},
     {"home.title", "Wachenröder", "Wachenröder", "ヴァッヘンローダー"},
 };
 
@@ -353,6 +431,21 @@ bool load_config(const std::string& path, Config& out, std::string* error) {
         out.fullscreen = value->as_bool();
     }
     if (const i18n::Json* value = root.find("vsync"); value != nullptr && value->is_bool()) out.vsync = value->as_bool();
+    if (const i18n::Json* value = root.find("music_volume"); value != nullptr && value->is_number()) {
+        out.music_volume = std::clamp(static_cast<int>(value->as_number() + 0.5), 0, 100);
+    }
+    if (const i18n::Json* value = root.find("music_shuffle"); value != nullptr && value->is_bool()) {
+        out.music_shuffle = value->as_bool();
+    }
+    if (const i18n::Json* value = root.find("music_repeat"); value != nullptr && value->is_string()) {
+        if (value->as_string() == "off" || value->as_string() == "all" || value->as_string() == "one") {
+            out.music_repeat = value->as_string();
+        }
+    }
+    if (const i18n::Json* value = root.find("music_track"); value != nullptr && value->is_number()) {
+        const int track = static_cast<int>(value->as_number() + 0.5);
+        if (track >= -1 && track < 10000) out.music_track = track;
+    }
     return true;
 }
 
@@ -363,7 +456,12 @@ bool save_config(const std::string& path, const Config& cfg, std::string* error)
     text += "  \"ui_language\": " + json_quote(cfg.ui_language) + ",\n";
     text += "  \"game_language\": " + json_quote(cfg.game_language) + ",\n";
     text += std::string("  \"fullscreen\": ") + (cfg.fullscreen ? "true" : "false") + ",\n";
-    text += std::string("  \"vsync\": ") + (cfg.vsync ? "true" : "false") + "\n";
+    text += std::string("  \"vsync\": ") + (cfg.vsync ? "true" : "false") + ",\n";
+    text += "  \"music_volume\": " + std::to_string(std::clamp(cfg.music_volume, 0, 100)) + ",\n";
+    text += std::string("  \"music_shuffle\": ") + (cfg.music_shuffle ? "true" : "false") + ",\n";
+    text += "  \"music_repeat\": " + json_quote(cfg.music_repeat == "off" || cfg.music_repeat == "one" ? cfg.music_repeat
+                                                                                                  : "all") + ",\n";
+    text += "  \"music_track\": " + std::to_string(cfg.music_track) + "\n";
     text += "}\n";
     if (!fs::ensure_parent_directory(path, error)) return false;
     const std::string tmp = path + ".tmp";

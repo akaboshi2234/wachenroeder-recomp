@@ -7,6 +7,39 @@ community records; verify exact credits). Serial `GS-9183`, version `V1.005`. Al
 music, and text are © their respective rights holders (SEGA / TNS and affiliates). This is an unofficial,
 non-commercial fan preservation project, not affiliated with or endorsed by SEGA.
 
+## Music
+
+The game's music is stored as 92 CRI ADX streams inside `BGM.ACX` (51 main BGM streams
+and 41 short cues) plus three Red Book CD-DA music tracks on the disc (tracks 3–5;
+track 2 is the CD Warning message and is excluded, as are `VOICE.ACX`, `SE_ALL*.BIN`
+and `SOUND.HED`). The launcher extracts them into the user's private `<data>/music/`
+directory and plays them through SDL3; no music or derived audio is committed or
+packaged. Details: `docs/music.md`.
+
+Official/community sources used for titles and credits:
+
+- [VGMdb — WACHENRÖDER (MJCA-00028)](https://vgmdb.net/album/4365): 54-track album list,
+  Japanese titles, composer/arranger credits and notes (tracks 1, 52 and 53 by Ian
+  McDonald; track 13 *Raw Dream* is an arrangement of J. S. Bach's Prelude No. 1 in C
+  major, BWV 846; tracks 53–54 are marked bonus/unused).
+- [VGMdb — Wachenröder game credits](https://vgmdb.net/product/9660) and
+  [release 13135](https://vgmdb.net/release/13135): Main Theme composer Ian McDonald;
+  BGM by Takayuki Negishi, Studio PJ (Kennosuke Suemura), T's MUSIC (Satoshi Miyashita,
+  CHAMY). A per-track split among the BGM composers is not published.
+- [Sega Retro — Wachenröder/Technical information](https://segaretro.org/Wachenr%C3%B6der/Technical_information):
+  game-disc track list with per-track composer — track 3 *Blind Girl* (3:51), track 4
+  *DAY DREAM* (2:42), track 5 *CATASTOROPHE* (2:36), composed by Ian McDonald; track 2
+  *CD Warning message (special)* (0:14).
+- Community gamerips (zophar.net and khinsider gamerip) were used only for spot
+  audio/index cross-checks; they carry identifier-only names (`BGM_xx`) and no titles.
+
+Confirmed vs pending per track is recorded in `manifest.json` and shown in the UI: CD-DA
+tracks 3–5 have official titles/composer Ian McDonald; BGM `0x00`–`0x31` use album titles
+matched by order/duration (the official sources publish no per-stream map) with the
+official collective BGM credit; `BGM 0x32` (3:49, no matching album track or CD-DA
+audio), the 41 short cues, and the album's unused track 54 cannot be per-track confirmed
+and are kept identifier-only/uncredited or documented as pending.
+
 ## Fan translation reference
 
 The workspace reference disc `Wachenroder - t148/` is a community English fan-translated disc image labelled

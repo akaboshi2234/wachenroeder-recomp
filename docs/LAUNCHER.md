@@ -37,6 +37,7 @@ use the real local clock.
 |---|---|---|
 | Jogar | — | Starts the game (`--play`, with the selected game language and optional fullscreen). Without prepared data it opens the prepare page. |
 | Continuar | — | Enabled when a non-empty save exists in `<data>/saves`. Starts the game with the existing private saves directory loaded by the runtime (in-game resume is still the game's own menu). |
+| Música | music | Local music library extracted from your own disc (95 tracks: CRI ADX BGM + Red Book CD-DA converted to WAV): navigable playlist with title, composer(s)/credit note and duration, play/pause, previous/next, progress, volume, repeat (off/all/one) and shuffle. Missing/incomplete libraries show an extraction panel; starting the game stops playback first. See `docs/music.md`. |
 | Configurações | settings | Fullscreen when playing (passed to `--play` as `--fullscreen`), data folder path, "open data folder", artwork/module diagnostics and version. |
 | Controles | controls | Launcher navigation (keyboard + gamepad) and the current game controls (from `docs/m3-linux.md`). |
 | Idioma | language | Launcher language (pt-BR default, en-US, ja-JP; applied immediately) and game text language (ja-JP, en-US, pt-BR; passed as `--language`). |
@@ -100,6 +101,11 @@ WachRecomp --launcher-press down,down,return ...   # scripted keyboard input for
 WachRecomp --launcher-press pad:down,pad:a ...    # scripted gamepad buttons through the pad path
 ```
 
+`--launcher-press` also accepts music diagnostics tokens: `music:play`, `music:next`,
+`music:prev`, `music:repeat`, `music:shuffle`, `music:volume:N`, `music:select:N`,
+`music:seek:S`, plus `delay:MS` (real-time wait that keeps audio pumping) and `quit`.
+`--extract-music --data DIR [--disc PATH]` runs only the music extraction/repair step.
+
 `--launcher-press` disables mouse hover for the run and waits for window focus on a real
 display, so scripts behave the same as with a person at the keyboard. `pad:` tokens feed
 the launcher's gamepad navigation path (D-pad plus `a`/`b` face buttons) without a
@@ -128,6 +134,14 @@ blocks + CRC32/Adler32) and the layout is pixel-checked in the acceptance run.
 
 - The launcher needs SDL3. Builds configured with `-DWACH_ENABLE_SDL3=OFF` (the CI
   portable jobs) keep the CLI only; `--launcher*` flags then exit with a usage error.
+- The music page requires SDL3 audio; on headless/no-SDL3 builds the library is still
+  extracted (`--extract-music`) and inspected, but playback is unavailable. Windows
+  runtime validation of the music player was not possible on this Linux host (shared
+  CMake/SDL3 code and CI presets only).
+- Official sources do not publish a per-entry title/composer map for the 51 BGM.ACX
+  streams; titles are associated with album `MJCA-00028` by order/duration and marked as
+  such, composers of BGM use the collective credit, and `BGM 0x32` plus the 41 short cues
+  remain unconfirmed/identifier-only. See `docs/music.md`.
 - "Continuar" starts the game with the existing saves directory; resuming a campaign
   inside the game's own menus is not verified by this task.
 - "Capítulos" is a read-only list that appears once the saves/campaign snapshots task

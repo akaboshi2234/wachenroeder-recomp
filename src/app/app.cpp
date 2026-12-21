@@ -21,6 +21,7 @@
 #include "app/launcher.hpp"
 #include "app/launcher_core.hpp"
 #endif
+#include "app/music.hpp"
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
 #include "i18n/locale.hpp"
@@ -54,6 +55,7 @@ struct Options {
     bool version = false;
     bool prepare = false;
     bool play = false;
+    bool extract_music = false;
     bool force = false;
     bool launcher = false;
     bool fullscreen = false;
@@ -94,6 +96,8 @@ void print_usage(std::ostream& out) {
            "  --module PATH        Load a recompiled block module (libwachblocks.so / wachblocks.dll)\n"
            "  --prepare            Portable BYOA setup: validate --disc, cook Track 1, extract 0;1,\n"
            "                       lift and compile recompiled blocks into the data directory\n"
+           "  --extract-music      Extract/repair the local music library into <data>/music from\n"
+           "                       --disc (or the source recorded in disc.json); never ships music\n"
            "  --play               Run from a prepared portable data directory\n"
            "  --data DIR           Portable data directory (default: recompdata beside the\n"
            "                       executable if present, else the per-user data directory)\n"
@@ -102,7 +106,7 @@ void print_usage(std::ostream& out) {
            "  --launcher-screenshot PATH\n"
            "                       Render the launcher, save a PNG to PATH and exit (diagnostics)\n"
            "  --launcher-page NAME Open the launcher on a page: home, prepare, settings, controls,\n"
-           "                       language, chapters, saves\n"
+           "                       language, chapters, saves, music\n"
            "  --launcher-press LIST\n"
            "                       Scripted launcher input for diagnostics, e.g. down,down,return or\n"
            "                       pad:down,pad:a (keyboard tokens: up down left right return escape\n"
@@ -185,6 +189,9 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
         } else if (name == "--play") {
             if (!reject_inline()) return false;
             options.play = true;
+        } else if (name == "--extract-music") {
+            if (!reject_inline()) return false;
+            options.extract_music = true;
         } else if (name == "--force") {
             if (!reject_inline()) return false;
             options.force = true;
@@ -517,6 +524,34 @@ int run(int argc, char** argv) {
             return error_usage("option --prepare requires --disc PATH (your original Wachenröder CHD/CUE/BIN)");
         }
         return portable::prepare(*options.disc, options.data.value_or(""), options.force);
+    }
+    if (options.extract_music) {
+        music::Callbacks callbacks;
+        int last_percent = -1;
+        callbacks.progress = [&last_percent](double fraction, const std::string& label) {
+            const int percent = fraction >= 1.0 ? 100 : static_cast<int>(fraction * 100.0);
+            if (percent == last_percent && percent != 100) return;
+            last_percent = percent;
+            char number[32];
+            if (fraction >= 1.0) std::snprintf(number, sizeof(number), "1");
+            else std::snprintf(number, sizeof(number), "%.2f", fraction);
+            std::printf("progress %s %s\n", number, label.c_str());
+            std::fflush(stdout);
+        };
+        callbacks.log = [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        };
+        const int code = music::extract(data_dir, options.disc.value_or(""), &callbacks);
+        if (code == 0) {
+            std::printf("progress 1 Music ready\n");
+            std::fflush(stdout);
+        } else {
+            const music::Library library = music::inspect_library(data_dir);
+            std::fprintf(stderr, "error: music extraction incomplete: %s\n",
+                         library.error.empty() ? "some tracks could not be extracted" : library.error.c_str());
+        }
+        return code;
     }
     const bool explicit_launcher = options.launcher || options.launcher_screenshot.has_value() ||
                                    options.launcher_page.has_value();

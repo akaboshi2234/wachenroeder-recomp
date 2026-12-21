@@ -29,6 +29,7 @@
 
 #include "app/launcher_core.hpp"
 #include "app/module.hpp"
+#include "app/music.hpp"
 
 #ifndef WACH_VERSION
 #define WACH_VERSION "0.0.0-dev"
@@ -803,6 +804,49 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
         return 2;
     }
     if (!force && is_complete(data_dir) && fs::is_regular_file(iso_path) && fs::is_regular_file(module_path)) {
+        // Existing installations created before the music player get their
+        // private library filled automatically from the original disc.
+        const music::Library music_before = music::inspect_library(data_dir);
+        if (!music_before.complete) {
+            emit_log("music library missing or incomplete; extracting from the original disc");
+            report(0.85, "Extracting music from disc");
+            music::Callbacks music_callbacks;
+            music_callbacks.progress = [&](double fraction, const std::string& label) {
+                report(0.85 + fraction * 0.14, label);
+            };
+            music_callbacks.log = emit_log;
+            const std::string source = !disc.empty() ? disc : music::source_from_disc_json(data_dir);
+            music::extract(data_dir, source, &music_callbacks);
+            const music::Library music_after = music::inspect_library(data_dir);
+            if (!music_after.complete) {
+                emit_log("  warning: music library incomplete (" + std::to_string(music_after.valid_tracks) + "/" +
+                         std::to_string(music_after.total_tracks) + " tracks); the game is still playable");
+            } else {
+                emit_log("  music library: " + std::to_string(music_after.valid_tracks) +
+                         " tracks in music/ (private data)");
+            }
+            const std::string disc_json = join_path(data_dir, "disc.json");
+            if (fs::is_regular_file(disc_json)) {
+                std::ifstream in(fs::path_from_utf8(disc_json), std::ios::binary);
+                std::ostringstream buffer;
+                buffer << in.rdbuf();
+                std::string text = buffer.str();
+                auto replace_field = [&](const std::string& key, const std::string& value) {
+                    const std::string token = "\"" + key + "\":";
+                    const auto pos = text.find(token);
+                    if (pos == std::string::npos) return;
+                    auto start = pos + token.size();
+                    while (start < text.size() && (text[start] == ' ' || text[start] == '\t')) ++start;
+                    auto end = start;
+                    while (end < text.size() && text[end] != ',' && text[end] != '\n' && text[end] != '}') ++end;
+                    text.replace(start, end - start, value);
+                };
+                replace_field("music_complete", music_after.complete ? "true" : "false");
+                replace_field("music_tracks_valid", std::to_string(music_after.valid_tracks));
+                replace_field("music_tracks_total", std::to_string(music_after.total_tracks));
+                write_atomic(disc_json, text, &error);
+            }
+        }
         report(1.0, "Ready");
         emit_log("cached setup reused: " + data_dir);
         return 0;
@@ -922,7 +966,7 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
     std::string art_warning;
     const bool scene_ok = capture_scene_art(
         iso_path, module_path, art_dir, art_written,
-        [&](double fraction) { report(0.68 + fraction * 0.27, "Extracting disc artwork"); }, &art_warning);
+        [&](double fraction) { report(0.68 + fraction * 0.25, "Extracting disc artwork"); }, &art_warning);
     if (!scene_ok) emit_log("  warning: launcher artwork extraction incomplete: " + art_warning);
     if (!art_written.empty()) {
         std::string names;
@@ -931,6 +975,24 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
             names += name;
         }
         emit_log("  launcher art: " + names);
+    }
+
+    // Post-recompile music extraction from the user's own disc. This only
+    // feeds the launcher's Music page; any failure is a warning and never
+    // blocks playing.
+    report(0.93, "Extracting music from disc");
+    music::Callbacks music_callbacks;
+    music_callbacks.progress = [&](double fraction, const std::string& label) {
+        report(0.93 + fraction * 0.06, label);
+    };
+    music_callbacks.log = emit_log;
+    const int music_code = music::extract(data_dir, disc, &music_callbacks);
+    const music::Library music_lib = music::inspect_library(data_dir);
+    if (music_code != 0) {
+        emit_log("  warning: music library incomplete (" + std::to_string(music_lib.valid_tracks) + "/" +
+                 std::to_string(music_lib.total_tracks) + " tracks); the game is still playable");
+    } else {
+        emit_log("  music library: " + std::to_string(music_lib.valid_tracks) + " tracks in music/ (private data)");
     }
 
     // Metadata stays in the private data directory (never shipped).
@@ -955,7 +1017,11 @@ int prepare(const std::string& disc, const std::string& cli_data_dir, bool force
         meta << "\"" << json_escape(art_written[i]) << "\"";
     }
     meta << "],\n";
-    meta << "  \"launcher_art_dir\": \"launcher/art\"\n";
+    meta << "  \"launcher_art_dir\": \"launcher/art\",\n";
+    meta << "  \"music_complete\": " << (music_lib.complete ? "true" : "false") << ",\n";
+    meta << "  \"music_tracks_valid\": " << music_lib.valid_tracks << ",\n";
+    meta << "  \"music_tracks_total\": " << music_lib.total_tracks << ",\n";
+    meta << "  \"music_dir\": \"music\"\n";
     meta << "}\n";
     if (!write_atomic(join_path(data_dir, "disc.json"), meta.str(), &error)) {
         emit_error(error);

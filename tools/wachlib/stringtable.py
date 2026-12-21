@@ -519,7 +519,10 @@ def validate_string_table(
             for token in dict.fromkeys(declared):
                 if token in ("\n", "\t"):
                     if source is not None and token in source and token not in target:
-                        err("control.missing", f"control code {('\\\\n' if token == chr(10) else '\\\\t')!r} present in source is missing from target")
+                        # Keep the escape label outside the f-string so this
+                        # module also parses on Python 3.10 (Ubuntu 22.04 CI).
+                        label = "\\\\n" if token == chr(10) else "\\\\t"
+                        err("control.missing", f"control code {label!r} present in source is missing from target")
                     continue
                 src_count = source.count(token) if source is not None else 0
                 tgt_count = target.count(token)

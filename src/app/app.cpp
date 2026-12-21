@@ -22,6 +22,8 @@
 #include "app/launcher.hpp"
 #include "app/launcher_core.hpp"
 #endif
+#include <chrono>
+#include <thread>
 #include "app/music.hpp"
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
@@ -658,6 +660,15 @@ int run(int argc, char** argv) {
     if (options.language.has_value()) {
         table.set("localization", "language", toml::Value::make_string(*options.language));
     }
+    launcher::Config prefs;
+    if (options.play) {
+        const auto path = launcher::launcher_config_path(data_dir);
+        if (fs::is_regular_file(path) && launcher::load_config(path, prefs)) {
+            table.set("video", "fullscreen", toml::Value::make_boolean(prefs.fullscreen));
+            table.set("video", "integer_scale", toml::Value::make_boolean(prefs.integer_scale));
+            table.set("localization", "language", toml::Value::make_string(prefs.game_language));
+        }
+    }
     if (options.fullscreen) {
         table.set("video", "fullscreen", toml::Value::make_boolean(true));
     }
@@ -757,6 +768,11 @@ int run(int argc, char** argv) {
     platform_config.height = cfg.height;
     platform_config.fullscreen = cfg.fullscreen;
     platform_config.integer_scale = cfg.integer_scale;
+    platform_config.nearest = prefs.nearest;
+    platform_config.vsync = prefs.vsync;
+    platform_config.aspect = prefs.aspect;
+    platform_config.keys = prefs.keys;
+    platform_config.pads = prefs.pads;
     platform_config.headless = use_headless;
     platform_config.audio_sample_rate = cfg.sample_rate;
     platform_config.audio_channels = cfg.channels;
@@ -874,6 +890,15 @@ int run(int argc, char** argv) {
     bool saving = false;
     int selected = 2;
     std::vector<saves::Preview> choices;
+    using Clock = std::chrono::steady_clock;
+    auto deadline = Clock::now();
+    auto pace = [&] {
+        if (use_headless) return;
+        deadline += std::chrono::nanoseconds(1000000000 / 60);
+        if (Clock::now() > deadline + std::chrono::milliseconds(17)) deadline = Clock::now();
+        std::this_thread::sleep_until(deadline);
+    };
+    int rewind_wait = 0;
     u64 frames_rendered = 0;
     platform::InputState input;
     while (true) {
@@ -886,7 +911,7 @@ int run(int argc, char** argv) {
         }
         using A = platform::SlotAction;
         auto action = input.action;
-        if (!disc_path.empty() && action != A::None) {
+        if (prefs.states && !disc_path.empty() && action != A::None) {
             if (action == A::ChooseSave || action == A::ChooseLoad) {
                 input.choosing = true;
                 saving = action == A::ChooseSave;
@@ -920,8 +945,20 @@ int run(int argc, char** argv) {
         }
         if (input.choosing) {
             present_game();
+            pace();
             continue;
         }
+        if (prefs.rewind && input.rewind && !disc_path.empty() && action == A::None) {
+            if (!rewind_wait) {
+                platform_backend->slot_message(store.rewind() ? "<< F2" : "|< F2");
+                rewind_wait = 6;
+            }
+            --rewind_wait;
+            present_game();
+            pace();
+            continue;
+        }
+        rewind_wait = 0;
         u32 buttons = input.buttons;
         for (const auto& p : replay) {
             if (frames_rendered >= p.first - 1 && frames_rendered < p.last) buttons |= p.mask;
@@ -940,13 +977,19 @@ int run(int argc, char** argv) {
             std::filesystem::remove(staging, io);
             system.backup().clear_dirty();
         }
-        present_game();
+        const bool show = !input.fast || (frames_rendered + 1) % static_cast<u64>(prefs.speed) == 0 ||
+                          frames_rendered + 1 == max_frames;
+        if (show) present_game();
         system.scsp().render(pcm, cfg.sample_rate, cfg.channels);
         system.cdda().render(cd_pcm, cfg.sample_rate, cfg.channels);
         (void)mixer.mix(audio_out, pcm, cd_pcm);
         if (std::any_of(audio_out.begin(), audio_out.end(), [](auto v){ return v != 0; })) ++audible_frames;
-        platform_backend->push_audio(audio_out);
-        if (!disc_path.empty() && (!use_headless || options.autosave)) store.tick();
+        if (!input.fast) platform_backend->push_audio(audio_out);
+        if (!disc_path.empty()) {
+            if ((!use_headless && prefs.states) || options.autosave) store.tick();
+            if (!use_headless && prefs.rewind && system.frame() % 30 == 0) store.remember();
+        }
+        if (show) pace();
         ++frames_rendered;
         if (trace_writer.has_value()) {
             trace_writer->write(system.checkpoint());
@@ -1058,7 +1101,10 @@ int run(int argc, char** argv) {
                << active_locale << "'\n";
     }
     report << "video       : " << cfg.width << 'x' << cfg.height
-           << (cfg.integer_scale ? " (integer scaling)" : " (linear scaling)") << '\n';
+           << (cfg.integer_scale && prefs.aspect != "stretch" ? " (integer scaling)" : " (fit)")
+           << " aspect=" << prefs.aspect << (prefs.nearest ? " nearest" : " linear")
+           << " vsync=" << prefs.vsync << " F3=" << prefs.speed << "x F2=" << prefs.rewind
+           << " states=" << prefs.states << '\n';
     report << "audio       : " << format_volume_line(cfg) << ", nonzero frames=" << audible_frames << '\n';
     report << "enhancements: " << join_enabled_enhancements(cfg.enhancements) << '\n';
     if (system.booted()) {

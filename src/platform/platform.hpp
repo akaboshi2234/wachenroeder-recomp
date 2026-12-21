@@ -10,6 +10,7 @@
 #include <string>
 
 #include "runtime/types.hpp"
+#include "platform/controls.hpp"
 #include "video/framebuffer.hpp"
 
 namespace wach::platform {
@@ -20,6 +21,9 @@ struct PlatformConfig {
     u32 height = 480;
     bool fullscreen = false;
     bool integer_scale = true;
+    bool nearest = true, vsync = true;
+    std::string aspect = "native";
+    Bindings keys = default_keys, pads = default_pads;
     bool headless = false;
     u32 audio_sample_rate = 44100;
     u32 audio_channels = 2;
@@ -30,6 +34,7 @@ enum class SlotAction { None, Save, Load, ChooseSave, ChooseLoad, Prev, Next, Ac
 struct InputState {
     SlotAction action = SlotAction::None;
     bool choosing = false;
+    bool fast = false, rewind = false;
     bool quit_requested = false;
     // Active-high Smpc::PadButton bits, converted to active-low by INTBACK.
     u32 buttons = 0;

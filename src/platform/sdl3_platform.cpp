@@ -61,18 +61,7 @@ bool Sdl3Platform::init(const PlatformConfig& config, std::string* error) {
         shutdown();
         return false;
     }
-    SDL_SetRenderVSync(renderer_, 1);
-
-    if (config.integer_scale) {
-        SDL_SetRenderLogicalPresentation(renderer_, static_cast<int>(config.width),
-                                         static_cast<int>(config.height),
-                                         SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
-    } else {
-        // SDL3 3.4 has no SDL_LOGICAL_PRESENTATION_LINEAR; LETTERBOX scales with
-        // linear filtering while preserving the 4:3 aspect ratio.
-        SDL_SetRenderLogicalPresentation(renderer_, static_cast<int>(config.width),
-                                         static_cast<int>(config.height), SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    }
+    SDL_SetRenderVSync(renderer_, config.vsync ? 1 : 0);
 
     // Audio is best-effort: if no device can be opened the game still runs
     // video-only (documented graceful fallback).
@@ -132,6 +121,11 @@ void Sdl3Platform::poll(InputState& input) {
             pad_ = nullptr;
         } else if (event.type == SDL_EVENT_QUIT) {
             input.quit_requested = true;
+        } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            input.fast = input.rewind = false;
+        } else if (event.type == SDL_EVENT_KEY_UP) {
+            if (event.key.key == SDLK_F2) input.rewind = false;
+            if (event.key.key == SDLK_F3) input.fast = false;
         } else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
             using A = SlotAction;
             if (input.choosing) {
@@ -143,6 +137,8 @@ void Sdl3Platform::poll(InputState& input) {
                 }
             } else {
                 switch (event.key.key) {
+                    case SDLK_F2: input.rewind = true; break;
+                    case SDLK_F3: input.fast = true; break;
                     case SDLK_F5: input.action = A::Save; break;
                     case SDLK_F6: input.action = A::ChooseSave; break;
                     case SDLK_F9: input.action = A::Load; break;
@@ -154,22 +150,18 @@ void Sdl3Platform::poll(InputState& input) {
     }
     input.buttons = 0;
     const bool* keys = SDL_GetKeyboardState(nullptr);
-    auto bind = [&](SDL_Scancode key, SDL_GamepadButton button, u32 mask) {
-        if (keys[key] || (pad_ && SDL_GetGamepadButton(pad_, button))) input.buttons |= mask;
+    constexpr u32 masks[]{Smpc::kPadStart, Smpc::kPadUp, Smpc::kPadDown, Smpc::kPadLeft, Smpc::kPadRight,
+                         Smpc::kPadA, Smpc::kPadB, Smpc::kPadC, Smpc::kPadX, Smpc::kPadY, Smpc::kPadZ,
+                         Smpc::kPadL, Smpc::kPadR};
+    auto pressed = [&](int id) {
+        if (!pad_) return false;
+        if (id < 0) return SDL_GetGamepadAxis(pad_, id == left_trigger ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                                                       : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000;
+        return id < SDL_GAMEPAD_BUTTON_COUNT && SDL_GetGamepadButton(pad_, static_cast<SDL_GamepadButton>(id));
     };
-    bind(SDL_SCANCODE_RETURN, SDL_GAMEPAD_BUTTON_START, Smpc::kPadStart);
-    bind(SDL_SCANCODE_UP, SDL_GAMEPAD_BUTTON_DPAD_UP, Smpc::kPadUp);
-    bind(SDL_SCANCODE_DOWN, SDL_GAMEPAD_BUTTON_DPAD_DOWN, Smpc::kPadDown);
-    bind(SDL_SCANCODE_LEFT, SDL_GAMEPAD_BUTTON_DPAD_LEFT, Smpc::kPadLeft);
-    bind(SDL_SCANCODE_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, Smpc::kPadRight);
-    bind(SDL_SCANCODE_Z, SDL_GAMEPAD_BUTTON_SOUTH, Smpc::kPadA);
-    bind(SDL_SCANCODE_X, SDL_GAMEPAD_BUTTON_EAST, Smpc::kPadB);
-    bind(SDL_SCANCODE_C, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Smpc::kPadC);
-    bind(SDL_SCANCODE_A, SDL_GAMEPAD_BUTTON_WEST, Smpc::kPadX);
-    bind(SDL_SCANCODE_S, SDL_GAMEPAD_BUTTON_NORTH, Smpc::kPadY);
-    bind(SDL_SCANCODE_D, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Smpc::kPadZ);
-    if (keys[SDL_SCANCODE_Q] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadL;
-    if (keys[SDL_SCANCODE_E] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadR;
+    for (std::size_t i = 0; i < config_.keys.size(); ++i) {
+        if (keys[config_.keys[i]] || pressed(config_.pads[i])) input.buttons |= masks[i];
+    }
 }
 
 void Sdl3Platform::slot_message(const std::string& text, const video::FrameBuffer* thumb, bool paused) {
@@ -195,7 +187,16 @@ void Sdl3Platform::present(const video::FrameBuffer& fb) {
         }
         texture_width_ = fb.width;
         texture_height_ = fb.height;
+        SDL_SetTextureScaleMode(texture_, config_.nearest ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
     }
+    const int w = static_cast<int>(fb.width);
+    const int h = config_.aspect == "4:3" ? w * 3 / 4 : static_cast<int>(fb.height);
+    int out_w = 0, out_h = 0;
+    SDL_GetRenderOutputSize(renderer_, &out_w, &out_h);
+    auto mode = SDL_LOGICAL_PRESENTATION_LETTERBOX;
+    if (config_.aspect == "stretch") mode = SDL_LOGICAL_PRESENTATION_STRETCH;
+    else if (config_.integer_scale && out_w >= w && out_h >= h) mode = SDL_LOGICAL_PRESENTATION_INTEGER_SCALE;
+    SDL_SetRenderLogicalPresentation(renderer_, w, h, mode);
     SDL_UpdateTexture(texture_, nullptr, fb.data(), static_cast<int>(fb.width * 4u));
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
@@ -216,7 +217,6 @@ void Sdl3Platform::present(const video::FrameBuffer& fb) {
                 SDL_DestroyTexture(t);
             }
         }
-        if (!until_) SDL_Delay(16);
     }
     SDL_RenderPresent(renderer_);
     last_frame_ = fb;

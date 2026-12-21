@@ -160,6 +160,11 @@ void test_config() {
     config.game_language = "pt-BR";
     config.fullscreen = true;
     config.vsync = false;
+    config.nearest = config.integer_scale = config.rewind = config.states = false;
+    config.aspect = "stretch";
+    config.speed = 4;
+    config.keys[0] = 44;
+    config.pads[0] = 4;
     config.music_volume = 65;
     config.music_shuffle = true;
     config.music_repeat = "one";
@@ -172,6 +177,9 @@ void test_config() {
     CHECK_EQ(roundtrip.game_language, std::string("pt-BR"));
     CHECK(roundtrip.fullscreen);
     CHECK(!roundtrip.vsync);
+    CHECK(!roundtrip.nearest && !roundtrip.integer_scale && !roundtrip.rewind && !roundtrip.states);
+    CHECK(roundtrip.aspect == "stretch" && roundtrip.speed == 4);
+    CHECK(roundtrip.keys == config.keys && roundtrip.pads == config.pads);
     CHECK_EQ(roundtrip.music_volume, 65);
     CHECK(roundtrip.music_shuffle);
     CHECK_EQ(roundtrip.music_repeat, std::string("one"));
@@ -197,6 +205,11 @@ void test_config() {
     CHECK_EQ(sanitised.music_repeat, std::string("all"));
     CHECK_EQ(sanitised.music_track, -1);
     CHECK(sanitised.music_shuffle);
+    CHECK(fs::write_text_file(path, R"({"keys":[59,82,81,80,79,29,27,6,4,22,7,20,8],
+        "pads":[6,6,12,13,14,0,1,10,2,3,9,-1,-2],"speed":0,"aspect":"invalid"})", &error));
+    CHECK(load_config(path, sanitised, &error));
+    CHECK(sanitised.keys == Config{}.keys && sanitised.pads == Config{}.pads);
+    CHECK(sanitised.speed == 2 && sanitised.aspect == "native");
 
     // Garbage config must not brick the launcher: defaults with an error.
     CHECK(fs::write_text_file(path, "{not json", &error));

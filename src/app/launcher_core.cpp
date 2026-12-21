@@ -198,6 +198,16 @@ const Translation kTranslations[] = {
     {"settings.note", "A opção de tela cheia é enviada ao jogo ao iniciar. O restante é diagnóstico da pasta de dados.",
      "The fullscreen option is passed to the game when it starts. The rest is diagnostics for the data folder.",
      "フルスクリーン設定はゲーム起動時に渡されます。その他はデータフォルダの情報です。"},
+    {"settings.nearest", "Pixels nítidos (nearest)", "Sharp pixels (nearest)", "最近傍補間"},
+    {"settings.integer", "Escala inteira", "Integer scaling", "整数倍表示"},
+    {"settings.aspect", "Proporção", "Aspect ratio", "画面比率"},
+    {"settings.native", "Original", "Native", "原寸比"},
+    {"settings.stretch", "Esticar", "Stretch", "引き伸ばす"},
+    {"settings.speed", "F3 · Acelerar", "F3 · Fast-forward", "F3 · 早送り"},
+    {"settings.rewind", "F2 · Voltar no tempo", "F2 · Rewind", "F2 · 巻き戻し"},
+    {"settings.states", "Salvar estados: automático e atalhos", "Save states: autosave and shortcuts", "ステート保存：自動とホットキー"},
+    {"controls.reset", "Restaurar padrões", "Restore defaults", "初期設定に戻す"},
+    {"controls.bind", "Clique e pressione a tecla. Esc cancela. Repetir troca os comandos.", "Click and press a key. Esc cancels. Duplicate bindings swap actions.", "クリックしてキーを押す。Escで中止。重複した割り当ては交換されます。"},
     {"settings.data_dir", "Pasta de dados", "Data folder", "データフォルダ"},
     {"settings.open_folder", "Abrir pasta de dados", "Open data folder", "データフォルダを開く"},
     {"settings.art_status", "Imagens do disco no launcher", "Disc images in the launcher", "ランチャーのディスク画像"},
@@ -245,10 +255,10 @@ const Translation kTranslations[] = {
     {"language.ui_note", "A interface do launcher muda imediatamente.", "The launcher interface changes immediately.",
      "ランチャーの表示はすぐに切り替わります。"},
     {"language.game_note",
-     "Português: diálogos e menus em teste. Inglês requer a tabela local strings/en-US.json. "
-     "Textos não reconhecidos ficam no idioma original.",
-     "Portuguese dialogue and menus are in testing. English requires a local strings/en-US.json table. "
-     "Unrecognized text remains in the original language.",
+     "O idioma escolhido é enviado ao jogo ao iniciar. As tabelas de texto ficam na pasta strings do pacote "
+     "(ja-JP, en-US, pt-BR).",
+     "The selected language is passed to the game at start. Text tables live in the package strings folder "
+     "(ja-JP, en-US, pt-BR).",
      "選択した言語は起動時にゲームへ渡されます。テキストテーブルはパッケージの strings フォルダにあります"
      "（ja-JP / en-US / pt-BR）。"},
     {"language.pt", "Português (Brasil)", "Português (Brasil)", "ポルトガル語（ブラジル）"},
@@ -432,6 +442,39 @@ bool load_config(const std::string& path, Config& out, std::string* error) {
         out.fullscreen = value->as_bool();
     }
     if (const i18n::Json* value = root.find("vsync"); value != nullptr && value->is_bool()) out.vsync = value->as_bool();
+    auto read_flag = [&](const char* key, bool& value) {
+        if (const i18n::Json* item = root.find(key); item != nullptr && item->is_bool()) value = item->as_bool();
+    };
+    read_flag("nearest", out.nearest);
+    read_flag("integer_scale", out.integer_scale);
+    read_flag("rewind", out.rewind);
+    read_flag("states", out.states);
+    if (const i18n::Json* value = root.find("aspect"); value != nullptr && value->is_string()) {
+        const std::string& aspect = value->as_string();
+        if (aspect == "native" || aspect == "4:3" || aspect == "stretch") out.aspect = aspect;
+    }
+    if (const i18n::Json* value = root.find("speed"); value != nullptr && value->is_number()) {
+        const int speed = static_cast<int>(value->as_number());
+        if (value->as_number() == speed && (speed == 2 || speed == 4)) out.speed = speed;
+    }
+    auto read_bindings = [&](const char* key, platform::Bindings& out_map, bool keyboard) {
+        const i18n::Json* value = root.find(key);
+        if (value == nullptr || !value->is_array() || value->items().size() != out_map.size()) return;
+        platform::Bindings parsed{};
+        for (std::size_t i = 0; i < parsed.size(); ++i) {
+            const i18n::Json& item = value->items()[i];
+            if (!item.is_number()) return;
+            const int code = static_cast<int>(item.as_number());
+            if (item.as_number() != code) return;
+            if (keyboard ? !platform::allowed_key(code) : (code < platform::right_trigger || code >= 26)) return;
+            if (std::find(parsed.begin(), parsed.begin() + static_cast<std::ptrdiff_t>(i), code) !=
+                parsed.begin() + static_cast<std::ptrdiff_t>(i)) return;
+            parsed[i] = code;
+        }
+        out_map = parsed;
+    };
+    read_bindings("keys", out.keys, true);
+    read_bindings("pads", out.pads, false);
     if (const i18n::Json* value = root.find("music_volume"); value != nullptr && value->is_number()) {
         out.music_volume = std::clamp(static_cast<int>(value->as_number() + 0.5), 0, 100);
     }
@@ -458,6 +501,27 @@ bool save_config(const std::string& path, const Config& cfg, std::string* error)
     text += "  \"game_language\": " + json_quote(cfg.game_language) + ",\n";
     text += std::string("  \"fullscreen\": ") + (cfg.fullscreen ? "true" : "false") + ",\n";
     text += std::string("  \"vsync\": ") + (cfg.vsync ? "true" : "false") + ",\n";
+    auto write_flag = [&](const char* key, bool value) {
+        text += "  \"" + std::string(key) + "\": ";
+        text += value ? "true" : "false";
+        text += ",\n";
+    };
+    write_flag("nearest", cfg.nearest);
+    write_flag("integer_scale", cfg.integer_scale);
+    write_flag("rewind", cfg.rewind);
+    write_flag("states", cfg.states);
+    text += "  \"aspect\": " + json_quote(cfg.aspect) + ",\n";
+    text += "  \"speed\": " + std::to_string(cfg.speed == 4 ? 4 : 2) + ",\n";
+    auto write_bindings = [&](const char* key, const platform::Bindings& map) {
+        text += "  \"" + std::string(key) + "\": [";
+        for (std::size_t i = 0; i < map.size(); ++i) {
+            if (i) text += ", ";
+            text += std::to_string(map[i]);
+        }
+        text += "],\n";
+    };
+    write_bindings("keys", cfg.keys);
+    write_bindings("pads", cfg.pads);
     text += "  \"music_volume\": " + std::to_string(std::clamp(cfg.music_volume, 0, 100)) + ",\n";
     text += std::string("  \"music_shuffle\": ") + (cfg.music_shuffle ? "true" : "false") + ",\n";
     text += "  \"music_repeat\": " + json_quote(cfg.music_repeat == "off" || cfg.music_repeat == "one" ? cfg.music_repeat

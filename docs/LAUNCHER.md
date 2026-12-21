@@ -38,8 +38,8 @@ use the real local clock.
 | Jogar | — | Starts the game (`--play`, with the selected game language and optional fullscreen). Without prepared data it opens the prepare page. |
 | Continuar | — | Resumes the newest valid slot, or boots with the existing backup RAM for legacy installations. |
 | Música | music | Local music library extracted from your own disc (95 tracks: CRI ADX BGM + Red Book CD-DA converted to WAV): navigable playlist with title, composer(s)/credit note and duration, play/pause, previous/next, progress, volume, repeat (off/all/one) and shuffle. Missing/incomplete libraries show an extraction panel; starting the game stops playback first. See `docs/music.md`. |
-| Configurações | settings | Fullscreen when playing (passed to `--play` as `--fullscreen`), data folder path, "open data folder", artwork/module diagnostics and version. |
-| Controles | controls | Launcher navigation (keyboard + gamepad) and the current game controls (from `docs/m3-linux.md`). |
+| Configurações | settings | Video, speed, rewind, save states, data folder and diagnostics. |
+| Controles | controls | Rebind all 13 Saturn inputs, restore defaults and consult launcher shortcuts. |
 | Idioma | language | Launcher language (pt-BR default, en-US, ja-JP; applied immediately) and game text language (ja-JP, en-US, pt-BR; passed as `--language`). |
 | Capítulos | chapters | Lists campaign chapters when `<data>/saves/chapters.json` exists; otherwise explains the feature is in preparation and shows the extracted prologue artwork. |
 | Partidas salvas | saves | Select a snapshot by thumbnail, slot and frame. Also lists legacy files with size and modification time. |
@@ -47,7 +47,20 @@ use the real local clock.
 
 Interface strings live in `src/app/launcher_core.cpp` (pt-BR, en-US, ja-JP). Preferences
 are stored in `<data>/launcher.json` (`ui_language`, `game_language`, `fullscreen`,
-`vsync`) inside the private data directory — never in the package or the repository.
+`vsync`, `nearest`, `integer_scale`, `aspect`, `speed`, `rewind`, `states`, `keys`, `pads`)
+inside the private data directory. `--play` reads it at startup; explicit CLI overrides win.
+Selecting a game locale loads a string table, not a translation of missing disc text.
+
+- Choose native pixels, corrected 4:3 or stretch. Stretch overrides integer scaling;
+  smaller windows fit the picture without cropping. Nearest off uses linear filtering.
+- Hold **F3** for 2x or 4x (CPU permitting); sound is muted while advancing.
+  Hold **F2** to step back through up to eight seconds in RAM. Loading a slot
+  clears this history. Rewinding does not undo files already written to disk.
+- Disabling save states stops in-game autosaves and F5/F6/F9/F10, not native
+  backup RAM, explicit slot launches, command-line operations or F2.
+- Click a keyboard cell then press a key (Esc cancels), or choose a controller
+  button or trigger from the adjacent list. Reusing a binding swaps the two
+  actions. Escape and the six function shortcuts are reserved.
 
 ## Keyboard and gamepad
 

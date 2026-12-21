@@ -26,11 +26,18 @@ int main() {
     s.master().state().r[3] = 99;
     auto hash = s.framebuffer().content_hash();
     auto first_pixel = s.framebuffer().pixels.front();
+    store.remember();
+    s.run_frame();
+    s.bus().wram_h()[32] = 0;
+    CHECK(store.rewind() && s.frame() == 1 && s.bus().wram_h()[32] == 7);
+    CHECK(!store.rewind());
+    store.remember();
     CHECK(store.save(2));
     s.run_frame();
     s.bus().wram_h()[32] = 3;
     s.master().state().r[3] = 0;
     CHECK(store.load(2));
+    CHECK(!store.rewind());
     CHECK(s.frame() == 1 && s.master().state().r[3] == 99 && s.bus().wram_h()[32] == 7 &&
           s.framebuffer().content_hash() == hash);
     s.run_frame();

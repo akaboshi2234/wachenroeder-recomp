@@ -127,6 +127,7 @@ private:
     // ---- state ------------------------------------------------------------
     LauncherOptions options_;
     Config cfg_;
+    int capture_key_ = -1;
     Page page_ = Page::Home;
     Page last_page_ = Page::Home;
     bool ready_ = false;
@@ -251,6 +252,7 @@ std::string Launcher::exe_path() const {
 }
 
 void Launcher::set_page(Page next) {
+    capture_key_ = -1;
     page_ = next;
     notice_.clear();
     error_.clear();
@@ -845,6 +847,16 @@ void Launcher::poll_picked_disc() {
 void Launcher::events() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (capture_key_ >= 0 && e.type == SDL_EVENT_KEY_DOWN) {
+            if (e.key.repeat) continue;
+            if (e.key.key == SDLK_ESCAPE) capture_key_ = -1;
+            else if (platform::allowed_key(e.key.scancode)) {
+                platform::assign(cfg_.keys, static_cast<std::size_t>(capture_key_), e.key.scancode);
+                capture_key_ = -1;
+                store_config();
+            }
+            continue;
+        }
         ImGui_ImplSDL3_ProcessEvent(&e);
         if (e.type == SDL_EVENT_QUIT) {
             running_ = false;
@@ -1498,6 +1510,27 @@ void Launcher::draw_prepare() {
 void Launcher::draw_settings() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
     if (ImGui::Checkbox(T("settings.fullscreen"), &cfg_.fullscreen)) store_config();
+    if (ImGui::Checkbox("VSync", &cfg_.vsync)) store_config();
+    if (ImGui::Checkbox(T("settings.nearest"), &cfg_.nearest)) store_config();
+    ImGui::BeginDisabled(cfg_.aspect == "stretch");
+    if (ImGui::Checkbox(T("settings.integer"), &cfg_.integer_scale)) store_config();
+    ImGui::EndDisabled();
+    const char* aspects[]{T("settings.native"), "4:3", T("settings.stretch")};
+    int aspect = cfg_.aspect == "native" ? 0 : cfg_.aspect == "4:3" ? 1 : 2;
+    ImGui::SetNextItemWidth(148);
+    if (ImGui::Combo(T("settings.aspect"), &aspect, aspects, 3)) {
+        cfg_.aspect = aspect == 0 ? "native" : aspect == 1 ? "4:3" : "stretch";
+        store_config();
+    }
+    ImGui::Separator();
+    int speed = cfg_.speed == 4 ? 1 : 0;
+    ImGui::SetNextItemWidth(100);
+    if (ImGui::Combo(T("settings.speed"), &speed, "2x\0" "4x\0")) {
+        cfg_.speed = speed ? 4 : 2;
+        store_config();
+    }
+    if (ImGui::Checkbox(T("settings.rewind"), &cfg_.rewind)) store_config();
+    if (ImGui::Checkbox(T("settings.states"), &cfg_.states)) store_config();
     ImGui::TextWrapped("%s", T("settings.note"));
     ImGui::Separator();
     ImGui::TextColored(gold, "%s", T("settings.data_dir"));
@@ -1533,16 +1566,56 @@ void Launcher::draw_bindings(std::span<const BindingRow> rows) {
 
 void Launcher::draw_controls() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    ImGui::TextColored(gold, "%s", T("controls.launcher"));
-    ImGui::Separator();
-    draw_bindings(launcher_bindings());
-    ImGui::Spacing();
-    ImGui::Separator();
     ImGui::TextColored(gold, "%s", T("controls.game"));
-    ImGui::Separator();
-    draw_bindings(game_bindings());
+    ImGui::TextWrapped("%s", T("controls.bind"));
+    if (ImGui::Button(T("controls.reset"))) {
+        capture_key_ = -1;
+        cfg_.keys = platform::default_keys;
+        cfg_.pads = platform::default_pads;
+        store_config();
+    }
+    auto pad_name = [](int code) -> const char* {
+        if (code == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) return "LB";
+        if (code == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) return "RB";
+        if (code == platform::left_trigger) return "LT";
+        if (code == platform::right_trigger) return "RT";
+        const char* name = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(code));
+        return name ? name : "?";
+    };
+    if (ImGui::BeginTable("mapping", 3, ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Saturn", ImGuiTableColumnFlags_WidthFixed, 60);
+        ImGui::TableSetupColumn(T("controls.column.keyboard"));
+        ImGui::TableSetupColumn(T("controls.column.gamepad"));
+        ImGui::TableHeadersRow();
+        for (std::size_t i = 0; i < cfg_.keys.size(); ++i) {
+            int row = static_cast<int>(i);
+            ImGui::PushID(row);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(platform::actions[i]);
+            ImGui::TableNextColumn();
+            const auto name = SDL_GetScancodeName(static_cast<SDL_Scancode>(cfg_.keys[i]));
+            std::string label = capture_key_ == row ? "..." : *name ? name : "?";
+            if (ImGui::Button((label + "###key").c_str(), ImVec2(-1, 0))) capture_key_ = row;
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##button", pad_name(cfg_.pads[i]))) {
+                capture_key_ = -1;
+                for (int id = platform::right_trigger; id < SDL_GAMEPAD_BUTTON_COUNT; ++id) {
+                    if (ImGui::Selectable(pad_name(id), cfg_.pads[i] == id)) {
+                        platform::assign(cfg_.pads, i, id);
+                        store_config();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
     ImGui::Spacing();
     ImGui::TextWrapped("%s", T("controls.note"));
+    ImGui::TextColored(gold, "%s", T("controls.launcher"));
+    draw_bindings(launcher_bindings());
 }
 
 void Launcher::draw_language() {

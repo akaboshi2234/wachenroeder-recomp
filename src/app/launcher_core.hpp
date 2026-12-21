@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "runtime/types.hpp"
+#include "platform/controls.hpp"
 
 namespace wach::app::launcher {
 
@@ -92,6 +93,10 @@ struct Config {
     std::string game_language = "ja-JP";
     bool fullscreen = false;
     bool vsync = true;
+    bool integer_scale = true, nearest = true, rewind = true, states = true;
+    std::string aspect = "native";
+    int speed = 2;
+    platform::Bindings keys = platform::default_keys, pads = platform::default_pads;
     int music_volume = 80;          // 0..100
     bool music_shuffle = false;
     std::string music_repeat = "all";  // off | all | one

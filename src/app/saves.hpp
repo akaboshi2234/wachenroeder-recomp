@@ -1,6 +1,7 @@
 #pragma once
 #include "runtime/system.hpp"
 #include <filesystem>
+#include <deque>
 namespace wach::saves {
 inline constexpr int slots = 10;
 struct Preview {
@@ -20,6 +21,13 @@ class Store {
     bool tactical = false, finished = false;
     u32 fad = 0, delay = 0;
     bool write(int slot);
+    struct Point {
+        std::vector<u8> state;
+        std::string area;
+        bool tactical, finished;
+        u32 fad, delay, frame;
+    };
+    std::deque<Point> history;
 
   public:
     Store(std::filesystem::path dir, System& s);
@@ -29,5 +37,7 @@ class Store {
     bool scene(std::string_view file);
     bool battle_finished() const { return finished; }
     void tick();
+    void remember();
+    bool rewind();
 };
 } // namespace wach::saves

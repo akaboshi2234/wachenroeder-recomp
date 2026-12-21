@@ -143,6 +143,28 @@ bool Store::write(int slot) {
     }
     return replace(tmp, cur);
 }
+void Store::remember() {
+    // At most eight seconds at two snapshots per second. Never touch disk.
+    if (history.size() >= 16) history.pop_front();
+    try {
+        history.push_back({capture_state(machine), area, tactical, finished, fad, delay, machine.frame()});
+    } catch (const std::invalid_argument&) {
+        // A transient device state may not be serializable.
+    }
+}
+bool Store::rewind() {
+    while (!history.empty() && history.back().frame >= machine.frame()) history.pop_back();
+    if (history.empty()) return false;
+    auto p = std::move(history.back());
+    history.pop_back();
+    if (!restore_state(machine, p.state)) return false;
+    area = std::move(p.area);
+    tactical = p.tactical;
+    finished = p.finished;
+    fad = p.fad;
+    delay = p.delay;
+    return true;
+}
 bool Store::load(int slot) {
     recovered = false;
     if (slot < 1 || slot > slots)
@@ -152,6 +174,7 @@ bool Store::load(int slot) {
         if (f.read(root / std::to_string(slot) / (old ? "previous.lstr" : "current.lstr")) &&
             f.h.identity == identity && restore_state(machine, f.state())) {
             recovered = old;
+            history.clear();
             delay = f.h.countdown;
             area = f.h.scene;
             tactical = (f.h.flags & 1) != 0;

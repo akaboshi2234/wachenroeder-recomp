@@ -50,8 +50,10 @@ the window and needs no disc artwork; there is no clock or time/date text anymor
 Interface strings live in `src/app/launcher_core.cpp` (pt-BR, en-US, ja-JP). Preferences
 are stored in `<data>/launcher.json` (`ui_language`, `game_language`, `fullscreen`,
 `vsync`, `nearest`, `integer_scale`, `aspect`, `speed`, `rewind`, `states`, `keys`, `pads`)
-inside the private data directory. `--play` reads it at startup; explicit CLI overrides win.
-Selecting a game locale loads a string table, not a translation of missing disc text.
+inside the private data directory. The profile is versioned (`"schema": "wach.launcher/2"`);
+v1 files from v0.1 load with all values preserved and are written back as v2. `--play` reads it at
+startup; explicit CLI overrides win. Selecting a game locale loads a string table, not a translation
+of missing disc text.
 
 - Choose native pixels, corrected 4:3 or stretch. Stretch overrides integer scaling;
   smaller windows fit the picture without cropping. Nearest off uses linear filtering.

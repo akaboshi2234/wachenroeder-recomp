@@ -22,6 +22,11 @@ A static recompilation and preservation project for **Wachenröder** (Sega Satur
 Extract the archive, open **WachRecomp** and select **Jogar** to prepare your own disc.
 First run needs a C++20 compiler, plus `chdman` for CHD. See the [platform requirements](docs/PORTABLE.md).
 
+- **Linux packages need glibc 2.35 or newer** (built on Ubuntu 22.04 with SDL3 linked statically;
+  check with `getconf GNU_LIBC_VERSION`). Prepared data from older versions is upgraded automatically
+  on `--play` / Jogar while keeping saves, profile, music and launcher art; see
+  [Upgrading](docs/PORTABLE.md#upgrading-from-an-earlier-version) and `--upgrade` / `--module-info`.
+
 - The [launcher](docs/LAUNCHER.md) uses art and [music](docs/music.md) from your own disc.
 - Configure language, display scaling, keyboard and controller bindings. Hold F3 to speed up or F2 to rewind when enabled.
 - [Save slots](docs/SAVES.md) include previews, automatic checkpoints and recovery.
@@ -152,7 +157,7 @@ wachenroeder-recomp/
 │   ├── i18n/                              UTF-8, JSON tables, text layout, font metrics, locale
 │   ├── platform/                          Platform interface, SDL3 backend, null backend, fs
 │   └── game/                              Wachenröder profile + opt-in patch hooks
-├── scripts/                               package-portable.py, test-portable.sh (Linux/Windows portable BYOA)
+├── scripts/                               package-portable.py, test-portable.sh, check-linux-abi.py, test-upgrade.py
 ├── third_party/imgui/                     Dear ImGui 1.92.5 (MIT) for the graphical launcher; built only with SDL3
 ├── tools/
 │   ├── wachlib/                           shared Python library (cue, iso9660, chd v5, ip.bin, diff, strings)
@@ -264,7 +269,14 @@ First run (`WachRecomp --prepare --disc <your CHD/CUE/BIN/ISO> --data <dir>`) va
 `track1.iso`, extracts `0;1`, runs the 380-frame interpreter baseline in-process to discover
 executed blocks, lifts them to C++ (built-in C++ port of `tools/recomp` — no Python needed, byte
 identical to `lift.py`), compiles them into `libwachblocks.so` (Linux) or `wachblocks.dll`
-(Windows) with the system compiler or a bundled Zig at `tools/zig/zig`, and writes the `complete` marker. `WachRecomp --play --data <dir>` loads the module and cooked image; cached `--prepare`
+(Windows) with the system compiler or a bundled Zig at `tools/zig/zig`, and writes the `complete` marker
+plus ABI metadata (`schema wach.portable/2`, `runtime_abi`/`module_abi`; modules carry an ABI stamp).
+`WachRecomp --play --data <dir>` loads the module and cooked image; if the prepared data comes from an
+older version it first regenerates the module for the current ABI (recompiling the existing lifted
+sources, or re-lifting from the already extracted `0;1` and `track1.iso`) without touching `saves/`,
+`launcher.json`, `music/` or `launcher/art/`. `--upgrade --data <dir>` runs the same check manually and
+`--module-info <module>` reports a module's ABI/capabilities. Old ABI 1 modules stay loadable through the
+compatibility fallback; modules newer than the launcher are rejected. Cached `--prepare`
 runs print `progress 1 Ready` without touching the marker. CHD inputs are converted with
 `chdman` (`WACH_CHDMAN`/`PATH`); CUE/BIN/ISO inputs need no external tools. `--prepare` also captures the
 title screen, prologue portraits and a gameplay scene from your own disc into `<data>/launcher/art/` as
@@ -300,7 +312,12 @@ CI matrix. Details for players and packagers: [`docs/PORTABLE.md`](docs/PORTABLE
   package is absent) and on `windows-latest` (MSVC and clang-cl). Each job runs CTest and a headless smoke
   run; Linux also runs the Python tooling suite, and Windows also smoke-tests a non-ASCII config path.
   Additional `portable-linux` / `portable-windows` jobs build the portable launcher, run CTest and stage
-  the asset-free package with `scripts/package-portable.py`.
+  the asset-free package with `scripts/package-portable.py`. The `portable-linux` job runs inside an
+  **Ubuntu 22.04** container (glibc 2.35 baseline), links SDL3 statically, verifies the packaged binary with
+  `scripts/check-linux-abi.py` (no `GLIBC_*` above 2.35, no `GLIBCXX_*` above 3.4.29, no `libSDL3.so`,
+  resolved `ldd`), smoke-tests the unpacked package and runs `scripts/test-upgrade.py` (new launcher +
+  simulated legacy ABI 1 module). The `attach-release` job repeats the GLIBC check before uploading
+  assets, so a Linux binary built on a newer glibc is never published.
 
 Without a disc the executable validates the configuration, loads the selected external string table, runs N
 stub frames and prints fallback-block counters. With a user-supplied disc image (--disc), the M1 runtime

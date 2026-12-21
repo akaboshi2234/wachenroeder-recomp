@@ -7,7 +7,9 @@
 namespace wach::saves {
 namespace {
 using Path = std::filesystem::path;
-constexpr u64 magic = 0x0152564153484357ULL; // WCHSAVR, v1
+// "WCHSAVR" little-endian tag in the low 56 bits; version byte on top.
+constexpr u64 format_tag = 0x0052564153484357ULL;
+constexpr u64 magic = format_tag | (static_cast<u64>(format_version) << 56);
 constexpr u32 width = 160, height = 112;
 constexpr size_t thumb = width * height * sizeof(u32);
 struct Header {
@@ -32,7 +34,9 @@ struct File {
         if (!f.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(n)))
             return false;
         std::memcpy(&h, data.data(), sizeof h);
-        return h.format == magic && h.checksum == checksum() && h.scene[31] == 0 && h.countdown <= 90;
+        const u32 file_version = static_cast<u32>((h.format >> 56) & 0xFFu);
+        return h.format == magic && file_version >= format_min_version && file_version <= format_version &&
+               h.checksum == checksum() && h.scene[31] == 0 && h.countdown <= 90;
     }
 };
 // Preserve a valid current generation until the replacement is closed

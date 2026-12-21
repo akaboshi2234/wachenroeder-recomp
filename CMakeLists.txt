@@ -56,6 +56,7 @@ set(WACH_CORE_SOURCES
     src/runtime/bios.cpp
     src/runtime/disc_image.cpp
     src/runtime/hle_bios.cpp
+    src/runtime/abi.cpp
     src/runtime/recomp.cpp
     src/runtime/system.cpp
     src/runtime/state.cpp
@@ -223,6 +224,10 @@ if(WACH_BUILD_TESTS)
     target_link_libraries(wach_launcher_test PRIVATE wach_core)
     wach_apply_warnings(wach_launcher_test)
     add_test(NAME wach_launcher_test COMMAND wach_launcher_test)
+    add_executable(wach_upgrade_test tests/upgrade_test.cpp)
+    target_link_libraries(wach_upgrade_test PRIVATE wach_core)
+    wach_apply_warnings(wach_upgrade_test)
+    add_test(NAME wach_upgrade_test COMMAND wach_upgrade_test)
     if(WACH_SDL3_AVAILABLE)
         add_executable(wach_pad_test tests/pad_sdl.cpp)
         target_link_libraries(wach_pad_test PRIVATE wach_platform_sdl3 SDL3::SDL3)

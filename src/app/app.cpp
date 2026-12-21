@@ -34,6 +34,7 @@
 #include "platform/fs.hpp"
 #include "platform/platform.hpp"
 #include "platform/platform_factory.hpp"
+#include "runtime/abi.hpp"
 #include "runtime/system.hpp"
 #include "runtime/verify.hpp"
 
@@ -62,12 +63,14 @@ struct Options {
     bool version = false;
     bool prepare = false;
     bool play = false;
+    bool upgrade = false;
     bool extract_music = false;
     bool force = false;
     bool launcher = false;
     bool fullscreen = false;
     std::optional<std::string> data;
     std::optional<std::string> module;
+    std::optional<std::string> module_info;
     std::optional<std::string> disc;
     std::optional<std::string> bios;
     std::optional<std::string> language;
@@ -104,6 +107,10 @@ void print_usage(std::ostream& out) {
            "  --screenshot PATH    Save the last presented frame (PPM for null, BMP for SDL3)\n"
            "  --fallback-log PATH  Write the fallback block log JSONL (also when empty)\n"
            "  --module PATH        Load a recompiled block module (libwachblocks.so / wachblocks.dll)\n"
+           "  --module-info PATH   Print a block module's ABI version/capabilities and whether this\n"
+           "                       launcher can load it (exit 0 compatible, 1 incompatible)\n"
+           "  --upgrade            Regenerate an older prepared runtime/module into the current ABI\n"
+           "                       (keeps saves, launcher.json, music and launcher art)\n"
            "  --prepare            Portable BYOA setup: validate --disc, cook Track 1, extract 0;1,\n"
            "                       lift and compile recompiled blocks into the data directory\n"
            "  --extract-music      Extract/repair the local music library into <data>/music from\n"
@@ -199,6 +206,17 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
         } else if (name == "--play") {
             if (!reject_inline()) return false;
             options.play = true;
+        } else if (name == "--upgrade") {
+            if (!reject_inline()) return false;
+            options.upgrade = true;
+        } else if (name == "--module-info") {
+            std::string value;
+            if (!take_value(value)) return false;
+            if (value.empty()) {
+                error = "option --module-info requires a non-empty path";
+                return false;
+            }
+            options.module_info = value;
         } else if (name == "--extract-music") {
             if (!reject_inline()) return false;
             options.extract_music = true;
@@ -536,6 +554,39 @@ int run(int argc, char** argv) {
         std::cout << "wachenroeder-recomp " << WACH_VERSION << " (M1 bring-up)\n";
         return kExitOk;
     }
+    if (options.module_info.has_value()) {
+        ModuleAbiInfo info;
+        std::string probe_error;
+        if (!probe_blocks_module(*options.module_info, info, &probe_error)) {
+            std::fprintf(stderr, "error: %s\n", probe_error.c_str());
+            return kExitRuntimeError;
+        }
+        std::printf("module: %s\n", options.module_info->c_str());
+        std::printf("module ABI: %s\n", module_abi_label(info).c_str());
+        std::printf("module capabilities: %s\n", module_capabilities_label(info.capabilities).c_str());
+        // Call the exported runtime ABI functions so the linker always keeps
+        // the runtime ABI object in the executable (modules resolve them).
+        const u32 launcher_abi = wach_abi_version();
+        const u32 launcher_min_abi = wach_abi_min_module_version();
+        std::printf("launcher ABI: %u (supports module ABI %u..%u)\n", static_cast<unsigned>(launcher_abi),
+                    static_cast<unsigned>(launcher_min_abi), static_cast<unsigned>(launcher_abi));
+        std::printf("compatible: %s\n", info.supported ? "yes" : "no");
+        if (!info.supported) {
+            if (info.version > abi::kVersion) {
+                std::fprintf(stderr,
+                             "error: block module ABI %u is newer than this launcher (ABI %u); use the matching "
+                             "launcher release or regenerate the module\n",
+                             static_cast<unsigned>(info.version), static_cast<unsigned>(abi::kVersion));
+            } else {
+                std::fprintf(stderr,
+                             "error: block module ABI %u is older than the minimum supported ABI %u; regenerate "
+                             "the module with --prepare/--upgrade\n",
+                             static_cast<unsigned>(info.version), static_cast<unsigned>(abi::kMinModuleVersion));
+            }
+            return kExitRuntimeError;
+        }
+        return kExitOk;
+    }
 
     // -------------------------------------------------------------------
     // Portable BYOA flow (--prepare / --play / graphical launcher).
@@ -574,6 +625,26 @@ int run(int argc, char** argv) {
                          library.error.empty() ? "some tracks could not be extracted" : library.error.c_str());
         }
         return code;
+    }
+    if (options.upgrade) {
+        std::string upgrade_error;
+        bool upgraded = false;
+        bool legacy = false;
+        if (!portable::is_complete(data_dir)) {
+            return error_config("no prepared game data in " + data_dir +
+                                " (run --prepare --disc <your Wachenröder CHD/CUE/BIN> --data <dir> first)");
+        }
+        if (!portable::ensure_runtime_current(data_dir, &upgrade_error, nullptr, &upgraded, &legacy)) {
+            return error_runtime(upgrade_error);
+        }
+        if (upgraded) {
+            std::printf("runtime upgraded to module ABI %u\n", static_cast<unsigned>(abi::kVersion));
+        } else if (legacy) {
+            std::printf("runtime compatible with legacy module ABI 1 (regeneration unavailable; see warning above)\n");
+        } else {
+            std::printf("runtime up to date (module ABI %u)\n", static_cast<unsigned>(abi::kVersion));
+        }
+        return kExitOk;
     }
     const bool explicit_launcher = options.launcher || options.launcher_screenshot.has_value() ||
                                    options.launcher_page.has_value();
@@ -616,6 +687,11 @@ int run(int argc, char** argv) {
         std::string cooked_iso;
         if (!portable::check_play_ready(data_dir, &cooked_iso, &module_path, &play_error)) {
             return error_config(play_error);
+        }
+        std::string upgrade_error;
+        bool legacy_module = false;
+        if (!portable::ensure_runtime_current(data_dir, &upgrade_error, nullptr, nullptr, &legacy_module)) {
+            return error_runtime(upgrade_error);
         }
         options.disc = cooked_iso;
     } else if (options.module.has_value()) {

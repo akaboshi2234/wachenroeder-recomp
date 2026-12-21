@@ -194,6 +194,39 @@ void test_config() {
     CHECK_EQ(legacy.music_volume, 80);
     CHECK_EQ(legacy.music_track, -1);
     CHECK_EQ(legacy.music_repeat, std::string("all"));
+    CHECK_EQ(legacy.schema, std::string(kConfigSchema));  // v1 normalized to current
+
+    // Versioned profile: v1 (v0.1) keeps every value and migrates to v2 on save.
+    CHECK(fs::write_text_file(path,
+                              "{\"schema\":\"wach.launcher/1\",\"ui_language\":\"en-US\",\"game_language\":\"pt-BR\","
+                              "\"fullscreen\":true,\"music_volume\":35,\"music_repeat\":\"one\",\"music_track\":12}",
+                              &error));
+    Config migrated;
+    CHECK(load_config(path, migrated, &error));
+    CHECK_EQ(migrated.schema, std::string(kConfigSchema));
+    CHECK_EQ(migrated.ui_language, std::string("en-US"));
+    CHECK_EQ(migrated.game_language, std::string("pt-BR"));
+    CHECK(migrated.fullscreen);
+    CHECK_EQ(migrated.music_volume, 35);
+    CHECK_EQ(migrated.music_repeat, std::string("one"));
+    CHECK_EQ(migrated.music_track, 12);
+    CHECK(save_config(path, migrated, &error));
+    std::string saved;
+    CHECK(fs::read_text_file(path, saved, &error));
+    CHECK(saved.find("\"schema\": \"wach.launcher/2\"") != std::string::npos);
+    Config reloaded;
+    CHECK(load_config(path, reloaded, &error));
+    CHECK_EQ(reloaded.schema, std::string(kConfigSchema));
+    CHECK_EQ(reloaded.music_track, 12);
+
+    // Unknown/future profile schema is rejected with defaults, never a crash.
+    CHECK(fs::write_text_file(path, "{\"schema\":\"wach.launcher/99\",\"ui_language\":\"ja-JP\"}", &error));
+    Config future;
+    future.ui_language = "en-US";
+    CHECK(!load_config(path, future, &error));
+    CHECK_EQ(future.schema, std::string(kConfigSchema));
+    CHECK_EQ(future.ui_language, std::string("pt-BR"));
+    CHECK(error.find("unsupported schema") != std::string::npos);
 
     // Out-of-range music preferences are clamped/sanitised, never fatal.
     CHECK(fs::write_text_file(path,

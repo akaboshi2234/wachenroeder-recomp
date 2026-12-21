@@ -22,7 +22,7 @@ from hashlib import sha256
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-RUNTIME_HEADERS = ["aot_helpers.hpp", "recomp.hpp", "sh2.hpp", "bus.hpp", "device.hpp", "types.hpp"]
+RUNTIME_HEADERS = ["aot_helpers.hpp", "abi.hpp", "recomp.hpp", "sh2.hpp", "bus.hpp", "device.hpp", "types.hpp"]
 FORBIDDEN_SUFFIXES = {".iso", ".chd", ".cue", ".bin", ".img", ".ppm", ".bmp", ".so", ".dll", ".pyc", ".cpp"}
 FORBIDDEN_NAMES = {
     "complete",

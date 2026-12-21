@@ -1,9 +1,12 @@
 #include "app/saves.hpp"
+#include "platform/fs.hpp"
 #include "runtime/system.hpp"
+#include "runtime/verify.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <span>
 using namespace wach;
 namespace fsys = std::filesystem;
 #define CHECK(x)                                                                                                  \
@@ -44,6 +47,15 @@ int main() {
     CHECK(store.save(2));
     const auto slot = dir / "2";
     CHECK(fsys::exists(slot / "previous.lstr"));
+    // Save format is versioned in the top byte of the 8-byte format word.
+    {
+        std::ifstream in(slot / "current.lstr", std::ios::binary);
+        unsigned char head[16] = {};
+        CHECK(in.read(reinterpret_cast<char*>(head), sizeof(head)));
+        CHECK(head[8] == 'W' && head[9] == 'C' && head[10] == 'H' && head[11] == 'S' &&
+              head[12] == 'A' && head[13] == 'V' && head[14] == 'R');
+        CHECK(head[15] == saves::format_version);
+    }
     std::fstream bad(slot / "current.lstr", std::ios::binary | std::ios::in | std::ios::out);
     bad.seekg(100000);
     const auto original = bad.get();
@@ -61,6 +73,19 @@ int main() {
     fsys::resize_file(slot / "previous.lstr", 3);
     s.run_frame();
     CHECK(!store.load(2) && s.frame() == 2);
+    // A future format version with a valid checksum is rejected, not misread.
+    CHECK(store.save(2));
+    {
+        std::vector<wach::u8> bytes;
+        CHECK(wach::fs::read_binary_file(slot / "current.lstr", bytes));
+        CHECK(bytes.size() > 64);
+        bytes[15] = static_cast<wach::u8>(saves::format_version + 1);
+        const wach::u64 sum = wach::verify::fnv1a64(std::span<const wach::u8>(bytes).subspan(8));
+        for (int i = 0; i < 8; ++i) bytes[static_cast<std::size_t>(i)] = static_cast<wach::u8>((sum >> (i * 8)) & 0xFFu);
+        CHECK(wach::fs::write_binary_file(slot / "current.lstr", bytes));
+        CHECK(!store.load(2));
+        CHECK(s.frame() == 2);  // rejected file leaves the running machine unchanged
+    }
     CHECK(!store.save(1) && !store.save(0) && !store.save(11));
     CHECK(store.scene("OP_02.PS;1"));
     CHECK(!store.scene("OP_02.PS;1"));

@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "runtime/abi.hpp"
 #include "runtime/types.hpp"
 
 #ifndef WACH_MODULE_API

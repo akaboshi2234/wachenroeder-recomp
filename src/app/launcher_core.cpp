@@ -431,6 +431,21 @@ bool load_config(const std::string& path, Config& out, std::string* error) {
         if (error != nullptr) *error = "launcher config: " + (parse_error.empty() ? "not a JSON object" : parse_error);
         return false;
     }
+    // Versioned profile: accept v1 (v0.1) and v2 (current); v1 is migrated in
+    // memory (missing keys keep defaults and the result is normalized to v2).
+    if (const i18n::Json* schema = root.find("schema"); schema != nullptr) {
+        if (!schema->is_string()) {
+            if (error != nullptr) *error = "launcher config: 'schema' must be a string";
+            return false;
+        }
+        const std::string& version = schema->as_string();
+        if (version != kLegacyConfigSchema && version != kConfigSchema) {
+            if (error != nullptr) {
+                *error = "launcher config: unsupported schema '" + version + "' (supported: wach.launcher/1, wach.launcher/2)";
+            }
+            return false;
+        }
+    }
     if (const i18n::Json* value = root.find("ui_language"); value != nullptr && value->is_string()) {
         if (is_ui_locale(value->as_string())) out.ui_language = value->as_string();
     }
@@ -496,7 +511,7 @@ bool load_config(const std::string& path, Config& out, std::string* error) {
 bool save_config(const std::string& path, const Config& cfg, std::string* error) {
     std::string text;
     text += "{\n";
-    text += "  \"schema\": " + json_quote(cfg.schema) + ",\n";
+    text += "  \"schema\": " + json_quote(kConfigSchema) + ",\n";
     text += "  \"ui_language\": " + json_quote(cfg.ui_language) + ",\n";
     text += "  \"game_language\": " + json_quote(cfg.game_language) + ",\n";
     text += std::string("  \"fullscreen\": ") + (cfg.fullscreen ? "true" : "false") + ",\n";

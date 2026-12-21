@@ -17,8 +17,11 @@ unmatched dialogue, images and videos may remain Japanese. No English script is 
 
 ## Requirements
 
-- **Linux x86-64:** SDL3 3.4.22 runtime recommended (`libSDL3.so.0`) unless the package
-  was built headless (`-DWACH_ENABLE_SDL3=OFF`). To build recompiled blocks on
+- **Linux x86-64:** glibc **2.35 or newer** and the standard C++ runtime. Official
+  packages are built inside Ubuntu 22.04 and link SDL3 3.4.22 statically (no
+  `libSDL3.so` runtime dependency). Check your glibc with
+  `getconf GNU_LIBC_VERSION`; a package that asks for `GLIBC_2.43` is not the
+  current release. To build recompiled blocks on
   first run: a C++20 compiler (`g++`/`clang++` from `PATH`, or `WACH_CXX`/`CXX`),
   **or** a Linux Zig binary placed at `tools/zig/zig` (with its `lib/`
   directory) in the package folder. Bundled Zig takes precedence over the
@@ -111,19 +114,89 @@ prologue portraits and a gameplay scene from your own disc into `<data>/launcher
 for the launcher (with a procedural emblem fallback when absent). Those PPM files are
 game-derived, stay inside your private data directory and are never packaged.
 
+## Linux glibc and shared-library requirements
+
+Linux release packages must run on older distributions (SteamOS, Debian 12/13,
+Ubuntu 22.04) without replacing system libraries. The CI job that builds the
+portable Linux package runs inside an **Ubuntu 22.04** container (glibc 2.35)
+and compiles SDL3 statically on that same baseline. Before the artifact is
+uploaded — and again before it is attached to a release — the unpacked
+`WachRecomp` is checked with `scripts/check-linux-abi.py`:
+
+- `readelf --version-info` must show **no `GLIBC_*` above 2.35** (and no
+  `GLIBCXX_*` above 3.4.29, the GCC 11 / Ubuntu 22.04 toolchain);
+- `ldd` must resolve every shared library and must **not** list `libSDL3.so`
+  (SDL3 is linked into the launcher);
+- the package smoke test rejects an invalid disc (`wrong-input game ...`) and
+  the simulated upgrade test runs against the packaged launcher.
+
+The pipeline fails instead of publishing a launcher built on a newer glibc.
+To recheck a downloaded package on your own machine:
+
+```sh
+python3 scripts/check-linux-abi.py /path/to/Wachenroeder-Recomp-Linux-x64/WachRecomp
+```
+
+If you build the package locally on a rolling-release distribution (for
+example CachyOS/Arch with glibc 2.43), `scripts/check-linux-abi.py` will
+rightfully report a newer GLIBC requirement; use the CI artifact for releases.
+The game module (`libwachblocks.so`) is compiled on the player's machine with
+their own compiler, so it naturally targets their local glibc.
+
+## Upgrading from an earlier version
+
+Prepared data directories and profiles are versioned and upgraded in place:
+
+- `<data>/disc.json` carries `"schema": "wach.portable/2"` plus `runtime_abi`
+  and `module_abi` (the launcher/module ABI revision, currently **2**); the
+  `complete` marker also records `runtime_abi`. Installs created by v0.1 have
+  schema 1 without ABI fields and are detected as **legacy ABI 1**.
+- **Automatic upgrade:** running `WachRecomp --play` (or the launcher's Jogar
+  button, which executes the same command) or a cached `--prepare` on an older
+  data directory regenerates the block module for the current ABI. It first
+  recompiles the existing `generated/blocks_gen_*.cpp` sources with the
+  current runtime headers and ABI stamp; if those are missing it re-lifts the
+  blocks from the already extracted `extracted/0` and `track1.iso` (no
+  original disc needed for this step).
+- **Preserved data:** `saves/`, `launcher.json`, `music/` and `launcher/art/`
+  are never modified by the upgrade. If regeneration cannot run (for example
+  no compiler available), the legacy ABI 1 module is still loaded through the
+  compatibility fallback with a warning, because all old runtime exports are
+  kept.
+- **Manual check/upgrade:** `WachRecomp --upgrade --data <dir>` performs the
+  same check and exits 0 (`runtime upgraded to module ABI 2` or
+  `runtime up to date`); `WachRecomp --module-info <module>` prints a module's
+  ABI version, capabilities and compatibility (exit 0 compatible, 1
+  incompatible). A module newer than the launcher is rejected with a clear
+  message; update the launcher instead of mixing versions.
+- **ABI contract:** existing runtime exports keep their names/signatures.
+  New exports (`wach_abi_version`, `wach_abi_capabilities`,
+  `wach_abi_min_module_version`) and module exports (`wach_module_abi_version`,
+  `wach_module_capabilities`) are optional; modules without them are treated
+  as legacy ABI 1 with capabilities `0x0` (no block metadata — the scheduler
+  keeps the interpreter-aligned fallback). New modules advertise capabilities
+  `0x3` (`block-metadata`, `abi-versioning`).
+- **Profiles and saves:** `launcher.json` uses `"schema": "wach.launcher/2"`;
+  v1 files load with every value preserved and are written back as v2 on the
+  next save. Unknown/future profile schemas fall back to defaults instead of
+  blocking the launcher. Save slots remain the **v1** `WCHSAVR` format (the
+  version byte is stored in the header); v1 saves from v0.1 keep loading, and
+  files with an unknown/newer format version are rejected without touching
+  the running machine. See [`docs/SAVES.md`](SAVES.md).
+
 ## Data directory layout (private, never distribute)
 
 ```
 <data>/
 ├── complete                  marker written last (presence = ready)
 ├── track1.iso                cooked 2,048-byte/sector Track 1
-├── disc.json                 source/IP facts, block counts, compiler
+├── disc.json                 source/IP facts, block counts, compiler, schema/ABI (wach.portable/2)
 ├── extracted/0               boot executable 0;1 (game data)
 ├── generated/blocks_gen_*.cpp  locally lifted SH-2 blocks (game code)
-├── libwachblocks.so          compiled block module (wachblocks.dll on Windows)
+├── libwachblocks.so          compiled block module (wachblocks.dll on Windows), ABI-stamped
 ├── compile.log               compiler output
-├── saves/                    backup RAM / saves
-├── launcher.json             launcher preferences (UI/game language, fullscreen, music volume/repeat/shuffle/track)
+├── saves/                    backup RAM / saves (format v1, preserved on upgrade)
+├── launcher.json             launcher preferences (schema wach.launcher/2; v1 migrated)
 ├── launcher/art/             title.ppm, prologue.ppm, scene.ppm captured from your disc
 ├── music/                    private music library (manifest.json, complete, tracks/*.adx|*.wav)
 └── work/                     baseline_trace.jsonl, fallback.jsonl, blocks.json
@@ -147,7 +220,16 @@ Packaging stages `build-portable/Wachenroeder-Recomp-<Platform>-x64/` and an
 archive (`.tar.gz` on Linux, `.zip` on Windows). It refuses to include disc
 images, extracted data, generated block sources, compiled modules, markers or
 other user data. Add `--zig /path/to/zig` to bundle a Zig toolchain under
-`tools/zig/`.
+`tools/zig/`. The package includes `include/runtime/abi.hpp` so modules
+compiled locally carry the current ABI stamp.
+
+Linux release packages must be built on the glibc 2.35 baseline (Ubuntu 22.04
+container, as in the CI `portable-linux` job) and pass
+`python3 scripts/check-linux-abi.py <package>/WachRecomp` before upload; the
+`attach-release` job repeats that check on the unpacked tarball before
+`gh release upload`. CI also runs `python3 scripts/test-upgrade.py
+--launcher build-portable/WachRecomp` (new launcher + simulated legacy ABI 1
+module) on every push.
 
 ## Headless acceptance test (Linux)
 

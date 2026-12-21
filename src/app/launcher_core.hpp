@@ -87,8 +87,14 @@ const char* tr(const std::string& locale, const char* key);
 // ---------------------------------------------------------------------------
 // Launcher preferences (<data>/launcher.json). Private to the user's data dir.
 // ---------------------------------------------------------------------------
+// Profile schema versions: v1 shipped with v0.1; v2 adds explicit versioning
+// and keeps every v1 key. v1 files load and migrate transparently (missing
+// newer keys keep defaults); saving always writes the current schema.
+inline constexpr const char* kConfigSchema = "wach.launcher/2";
+inline constexpr const char* kLegacyConfigSchema = "wach.launcher/1";
+
 struct Config {
-    std::string schema = "wach.launcher/1";
+    std::string schema = kConfigSchema;
     std::string ui_language = "pt-BR";
     std::string game_language = "ja-JP";
     bool fullscreen = false;

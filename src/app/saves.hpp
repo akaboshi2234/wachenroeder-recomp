@@ -4,6 +4,13 @@
 #include <deque>
 namespace wach::saves {
 inline constexpr int slots = 10;
+// Version of the save-slot file format (current.lstr / previous.lstr). The
+// version is stored in the top byte of the 8-byte format word: "WCHSAVR" +
+// version byte. v1 shipped with v0.1 and stays readable across runtime/ABI
+// upgrades. Unknown/newer version bytes are rejected without touching the
+// running machine; bump this and add a migration when the layout changes.
+inline constexpr u32 format_version = 1;
+inline constexpr u32 format_min_version = 1;
 struct Preview {
     int slot = 0;
     u32 frame = 0;

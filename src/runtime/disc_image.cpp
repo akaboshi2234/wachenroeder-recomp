@@ -215,8 +215,8 @@ bool DiscImage::open(const std::string& path, std::string* error_out) {
             probe.seekg(offset, std::ios::beg);
             return probe.read(out, size).gcount() == size;
         };
-        static constexpr char kSync[12] = {0, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF,
-                                           (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, (char)0xFF, 0};
+        static constexpr unsigned char kSync[12] = {0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                                    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0};
         char head[12] = {};
         char ip_raw[16] = {};
         char ip_cooked[16] = {};

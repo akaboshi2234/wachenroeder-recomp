@@ -17,11 +17,13 @@ unmatched dialogue, images and videos may remain Japanese. No English script is 
 
 ## Requirements
 
-- **Linux x86-64:** SDL3 3.4.22 runtime recommended (`libSDL3.so.0`) unless the package
-  was built headless (`-DWACH_ENABLE_SDL3=OFF`). To build recompiled blocks on
-  first run: a C++20 compiler (`g++`/`clang++` from `PATH`, or `WACH_CXX`/`CXX`),
-  **or** a Linux Zig binary placed at `tools/zig/zig` (with its `lib/`
-  directory) in the package folder. Bundled Zig takes precedence over the
+- **Linux x86-64:** requires **glibc 2.35 or newer** (Ubuntu 22.04+, Debian 12/13,
+  SteamOS) and the standard C++ runtime. Official packages are built inside
+  Ubuntu 22.04 and link SDL3 3.4.22 statically (no `libSDL3.so` runtime
+  dependency); check your glibc with `getconf GNU_LIBC_VERSION`. To build
+  recompiled blocks on first run: a C++20 compiler (`g++`/`clang++` from `PATH`, or
+  `WACH_CXX`/`CXX`), **or** a Linux Zig binary placed at `tools/zig/zig` (with its
+  `lib/` directory) in the package folder. Bundled Zig takes precedence over the
   system compiler.
 - **Windows x64:** v0.1 links SDL3 statically. Use the x64 VS developer environment for first run.
   The package includes `WachRecomp.lib` (the executable's
@@ -148,6 +150,16 @@ archive (`.tar.gz` on Linux, `.zip` on Windows). It refuses to include disc
 images, extracted data, generated block sources, compiled modules, markers or
 other user data. Add `--zig /path/to/zig` to bundle a Zig toolchain under
 `tools/zig/`.
+
+Linux release packages are built on the **glibc 2.35 baseline** (the CI
+`portable-linux` job runs in an Ubuntu 22.04 container and links SDL3
+statically). Before an artifact is uploaded — and again before it is attached
+to a release — it is checked with
+`python3 scripts/check-linux-abi.py <package>/WachRecomp`, which fails if the
+launcher requires `GLIBC_*` above 2.35 or `GLIBCXX_*` above 3.4.29, leaves
+shared libraries unresolved, or still depends on `libSDL3.so`. Building on a
+rolling-release distribution (for example CachyOS/Arch with glibc 2.43) will
+rightfully report a newer GLIBC requirement; use the CI artifact for releases.
 
 ## Headless acceptance test (Linux)
 

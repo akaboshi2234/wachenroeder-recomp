@@ -25,6 +25,7 @@
 #include "game/wachenroeder.hpp"
 #include "i18n/encoding.hpp"
 #include "i18n/font.hpp"
+#include "i18n/game_text.hpp"
 #include "i18n/json_mini.hpp"
 #include "i18n/locale.hpp"
 #include "i18n/string_table.hpp"
@@ -285,7 +286,19 @@ void test_string_tables() {
 
     StringTable pt;
     CHECK(pt.load_file(source_path("strings/pt-BR.json"), &error));
-    CHECK_EQ(pt.entries().size(), std::size_t(0));
+    CHECK(pt.find("opmes.04.0002") != nullptr);
+    const PixelFont pixel;
+    CHECK(check_pt_br_coverage(pixel).complete());
+    CHECK(pixel.glyph(U'ç') != pixel.glyph(U'c'));
+    CHECK(pixel.glyph(U'ã') != pixel.glyph(U'a'));
+    CHECK(pixel.glyph(U'．') == pixel.glyph(U'.'));
+    CHECK(pixel.glyph(U'？') == pixel.glyph(U'?'));
+    for (const auto& entry : pt.entries()) {
+        if (!entry.target_pt_br) continue;
+        auto layout = layout_text(utf8_to_utf32(*entry.target_pt_br), pixel, {288, 0, Align::Left});
+        CHECK(!layout.missing_glyph);
+        CHECK(!layout.overflow);
+    }
     StringTable ja, en;
     CHECK(ja.load_file(source_path("strings/ja-JP.json"), &error));
     CHECK(en.load_file(source_path("strings/en-US.json"), &error));

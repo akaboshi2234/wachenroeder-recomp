@@ -25,6 +25,7 @@
 #include "app/music.hpp"
 #include "audio/mixer.hpp"
 #include "game/wachenroeder.hpp"
+#include "i18n/game_text.hpp"
 #include "i18n/locale.hpp"
 #include "i18n/string_table.hpp"
 #include "platform/fs.hpp"
@@ -783,6 +784,10 @@ int run(int argc, char** argv) {
     system_config.audio_channels = cfg.channels;
 
     System system;
+    i18n::GameText game_text(string_table);
+    auto present_game = [&] {
+        platform_backend->present(game_text.present(system.framebuffer(), system.bus().wram_l(), system.bus().wram_h()));
+    };
     std::string system_error;
     if (!system.reset(system_config, &system_error)) {
         platform_backend->shutdown();
@@ -914,7 +919,7 @@ int run(int argc, char** argv) {
             }
         }
         if (input.choosing) {
-            platform_backend->present(system.framebuffer());
+            present_game();
             continue;
         }
         u32 buttons = input.buttons;
@@ -935,7 +940,7 @@ int run(int argc, char** argv) {
             std::filesystem::remove(staging, io);
             system.backup().clear_dirty();
         }
-        platform_backend->present(system.framebuffer());
+        present_game();
         system.scsp().render(pcm, cfg.sample_rate, cfg.channels);
         system.cdda().render(cd_pcm, cfg.sample_rate, cfg.channels);
         (void)mixer.mix(audio_out, pcm, cd_pcm);

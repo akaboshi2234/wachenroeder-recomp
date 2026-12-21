@@ -245,10 +245,10 @@ const Translation kTranslations[] = {
     {"language.ui_note", "A interface do launcher muda imediatamente.", "The launcher interface changes immediately.",
      "ランチャーの表示はすぐに切り替わります。"},
     {"language.game_note",
-     "O idioma escolhido é enviado ao jogo ao iniciar. As tabelas de texto ficam na pasta strings do pacote "
-     "(ja-JP, en-US, pt-BR).",
-     "The selected language is passed to the game at start. Text tables live in the package strings folder "
-     "(ja-JP, en-US, pt-BR).",
+     "Português: diálogos e menus em teste. Inglês requer a tabela local strings/en-US.json. "
+     "Textos não reconhecidos ficam no idioma original.",
+     "Portuguese dialogue and menus are in testing. English requires a local strings/en-US.json table. "
+     "Unrecognized text remains in the original language.",
      "選択した言語は起動時にゲームへ渡されます。テキストテーブルはパッケージの strings フォルダにあります"
      "（ja-JP / en-US / pt-BR）。"},
     {"language.pt", "Português (Brasil)", "Português (Brasil)", "ポルトガル語（ブラジル）"},

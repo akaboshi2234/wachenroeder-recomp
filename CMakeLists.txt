@@ -66,6 +66,8 @@ set(WACH_CORE_SOURCES
     src/i18n/text_layout.cpp
     src/i18n/string_table.cpp
     src/i18n/font.cpp
+    src/i18n/game_text.cpp
+    src/i18n/pixel_font.cpp
     src/i18n/locale.cpp
     src/platform/fs.cpp
     src/platform/null_platform.cpp

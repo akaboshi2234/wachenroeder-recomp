@@ -8,6 +8,7 @@
 // mapping, and the launcher wraps the same prepare/play flow as the CLI.
 #define SDL_MAIN_HANDLED
 #include "app/launcher.hpp"
+#include "app/saves.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -133,6 +134,10 @@ private:
     std::string notice_;
     std::string error_;
     std::vector<SaveFile> saves_;
+    std::vector<saves::Preview> previews_;
+    std::array<SDL_Texture*, saves::slots + 1> thumbs_{};
+    int resume_ = 0;
+    bool refresh_slots_ = false;
     std::vector<Chapter> chapters_;
     music::Library music_lib_;
     music::PlaylistState playlist_;
@@ -421,6 +426,7 @@ bool Launcher::init() {
 
 void Launcher::shutdown() {
     audio_.reset();
+    for (auto* tex : thumbs_) if (tex) SDL_DestroyTexture(tex);
     for (SDL_Texture*& tex : art_tex_) {
         if (tex != nullptr) SDL_DestroyTexture(tex);
         tex = nullptr;
@@ -441,9 +447,19 @@ void Launcher::refresh_state() {
     std::string ignored;
     ready_ = portable::check_play_ready(options_.data_dir, nullptr, nullptr, &ignored);
     saves_ = list_saves(options_.data_dir, &ignored);
-    has_saves_ = false;
+    previews_ = saves::previews(fs::path_from_utf8(saves_directory(options_.data_dir)));
+    has_saves_ = !previews_.empty();
+    for (auto*& tex : thumbs_) {
+        if (tex) SDL_DestroyTexture(tex);
+        tex = nullptr;
+    }
+    for (const auto& p : previews_) {
+        auto*& tex = thumbs_[p.slot];
+        tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 160, 112);
+        if (tex) SDL_UpdateTexture(tex, nullptr, p.image.data(), 160 * 4);
+    }
     for (const SaveFile& save : saves_) {
-        if (save.size > 0) has_saves_ = true;
+        if (save.size > 0 && save.name == "backup_ram.bin") has_saves_ = true;
     }
     chapters_ = list_chapters(options_.data_dir);
     load_art();
@@ -1588,32 +1604,33 @@ void Launcher::draw_chapters() {
 
 void Launcher::draw_saves() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    if (saves_.empty()) {
-        ImGui::TextWrapped("%s", T("saves.empty"));
-    } else {
-        const float col_size = 138.0f;
-        const float col_time = 218.0f;
-        ImGui::TextDisabled("%s", T("saves.name"));
-        ImGui::SameLine(col_size);
-        ImGui::TextDisabled("%s", T("saves.size"));
-        ImGui::SameLine(col_time);
-        ImGui::TextDisabled("%s", T("saves.modified"));
+    for (const auto& p : previews_) {
+        ImGui::PushID(p.slot);
+        if (thumbs_[p.slot]) {
+            ImGui::Image(reinterpret_cast<ImTextureID>(thumbs_[p.slot]), ImVec2(120, 84));
+            ImGui::SameLine();
+        }
+        ImGui::BeginGroup();
+        ImGui::TextColored(gold, "%02d  %s%s", p.slot, p.slot == 1 ? "AUTO" : "Manual", p.previous ? " (backup)" : "");
+        ImGui::TextDisabled("#%u", p.frame);
+        if (ImGui::Button(T("menu.continue"))) resume_ = p.slot;
+        ImGui::EndGroup();
+        ImGui::PopID();
         ImGui::Separator();
+    }
+    if (saves_.empty() && previews_.empty()) {
+        ImGui::TextWrapped("%s", T("saves.empty"));
+    } else if (!saves_.empty()) {
         for (const SaveFile& save : saves_) {
-            ImGui::TextUnformatted(save.name.c_str());
-            ImGui::SameLine(col_size);
-            ImGui::TextUnformatted(format_byte_size(save.size, cfg_.ui_language).c_str());
-            ImGui::SameLine(col_time);
-            ImGui::TextColored(ImVec4(0.69f, 0.50f, 0.35f, 1.0f), "%s", save.modified.c_str());
+            ImGui::TextWrapped("%s", save.name.c_str());
+            ImGui::TextDisabled("%s   |   %s", format_byte_size(save.size, cfg_.ui_language).c_str(), save.modified.c_str());
         }
     }
     ImGui::Spacing();
     ImGui::TextWrapped("%s", T("saves.note"));
     if (ImGui::Button(T("saves.refresh"), ImVec2(-1.0f, 32.0f))) {
-        std::string ignored;
-        saves_ = list_saves(options_.data_dir, &ignored);
+        refresh_slots_ = true;
     }
-    (void)gold;
 }
 
 const char* music_credit_key(const std::string& status) {
@@ -2017,9 +2034,12 @@ bool Launcher::capture_screenshot() {
 
 // ---- play -----------------------------------------------------------------
 bool Launcher::launch_game(bool continue_save) {
-    (void)continue_save;
     if (screenshot_mode_) return false;
     std::vector<std::string> args = {exe_path(), "--play", "--data", options_.data_dir, "--language", cfg_.game_language};
+    if (continue_save && !previews_.empty()) {
+        args.push_back("--load-slot");
+        args.push_back(std::to_string(resume_ ? resume_ : previews_.front().slot));
+    }
     if (cfg_.fullscreen) args.push_back("--fullscreen");
     std::vector<const char*> cargs;
     cargs.reserve(args.size() + 1);
@@ -2041,7 +2061,8 @@ bool Launcher::launch_game(bool continue_save) {
     SDL_DestroyProcess(process);
     SDL_ShowWindow(win_);
     SDL_RaiseWindow(win_);
-    notice_ = T("notice.game_closed");
+    if (exit_code) error_ = T("notice.game_failed");
+    else notice_ = T("notice.game_closed");
     refresh_state();
     if (page_ == Page::Saves) {
         std::string ignored;
@@ -2062,6 +2083,8 @@ void Launcher::loop() {
         if (screenshot_mode_ && script_done_ && !capture_issued_) ++settle_frames_;
         bool captured = false;
         draw_frame(captured);
+        if (resume_) { launch_game(true); resume_ = 0; }
+        if (refresh_slots_) { refresh_state(); refresh_slots_ = false; }
         (void)captured;
         const Uint64 elapsed = SDL_GetTicks() - frame_start;
         if (!screenshot_mode_ && elapsed < 16) SDL_Delay(static_cast<Uint32>(16 - elapsed));

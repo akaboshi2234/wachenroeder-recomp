@@ -29,6 +29,7 @@ public:
     bool init(const PlatformConfig& config, std::string* error) override;
     void shutdown() override;
     void poll(InputState& input) override;
+    void slot_message(const std::string&, const video::FrameBuffer*, bool) override;
     void present(const video::FrameBuffer& fb) override;
     void push_audio(std::span<const std::int16_t> interleaved) override;
     u64 now_ms() const override;
@@ -43,6 +44,9 @@ private:
     SDL_Texture* texture_ = nullptr;
     SDL_AudioStream* audio_stream_ = nullptr;
     video::FrameBuffer last_frame_;
+    video::FrameBuffer preview_;
+    std::string message_;
+    u64 until_ = 0;
     u32 texture_width_ = 0;
     u32 texture_height_ = 0;
     bool sdl_initialized_ = false;

@@ -112,6 +112,7 @@ struct Sh2OnChip {
 };
 
 class Sh2 {
+    friend class StateArchive;
 public:
     enum class StepStatus : u8 {
         Ok,             // one instruction executed

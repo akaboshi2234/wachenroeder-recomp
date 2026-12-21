@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "app/saves.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -45,6 +46,8 @@ constexpr int kExitRuntimeError = 1;
 constexpr int kExitUsageConfigIo = 2;
 
 struct Options {
+    int load_slot = 0, save_slot = 0;
+    bool autosave = false;
     std::string config_path = "config.toml";
     bool config_explicit = false;
     bool headless = false;
@@ -88,6 +91,9 @@ void print_usage(std::ostream& out) {
            "  --bios PATH          User-dumped 512 KiB Saturn BIOS override (user-IPL boot path: untested)\n"
            "  --language LOCALE    String table locale override (ja-JP | en-US | pt-BR)\n"
            "  --headless           Use the headless null platform backend\n"
+           "  --load-slot N        Resume slot 1-10 before running\n"
+           "  --save-slot N        Save slot 2-10 at exit\n"
+           "  --autosave           Enable automatic checkpoints even in headless runs\n"
            "  --frames N           Run N frames, then exit (N >= 1; default: 1 headless, unlimited\n"
            "                       interactive unless [emulation].verify_frames is set)\n"
            "  --trace-out PATH     Write deterministic per-frame checkpoint JSONL\n"
@@ -284,6 +290,18 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
                 return false;
             }
             options.screenshot = value;
+        } else if (name == "--autosave") {
+            if (!reject_inline()) return false;
+            options.autosave = true;
+        } else if (name == "--load-slot" || name == "--save-slot") {
+            std::string value;
+            if (!take_value(value)) return false;
+            u32 n = 0;
+            if (!parse_unsigned(value, n) || n < (name == "--save-slot" ? 2u : 1u) || n > saves::slots) {
+                error = "invalid slot (1 is automatic only; manual slots 2-10)";
+                return false;
+            }
+            (name == "--save-slot" ? options.save_slot : options.load_slot) = static_cast<int>(n);
         } else if (name == "--frames") {
             std::string value;
             if (!take_value(value)) return false;
@@ -838,9 +856,19 @@ int run(int argc, char** argv) {
         if (io) return error_config(io.message());
         if (std::filesystem::exists(save_path, io)) {
             if (!system.backup().load_file(fs::utf8_from_path(save_path), &system_error)) return error_config(system_error);
+            if (!saves::protect(save_path)) return error_runtime("cannot protect original backup RAM");
         } else if (io) return error_config(io.message());
         else system.backup().clear();
     }
+    saves::Store store(save_dir, system);
+    if ((options.load_slot || options.save_slot) && disc_path.empty()) return error_config("slots require a disc");
+    if (options.load_slot) {
+        if (!store.load(options.load_slot)) return error_runtime("slot missing, damaged or incompatible");
+        if (store.recovered) platform_backend->slot_message("previous.lstr");
+    }
+    bool saving = false;
+    int selected = 2;
+    std::vector<saves::Preview> choices;
     u64 frames_rendered = 0;
     platform::InputState input;
     while (true) {
@@ -850,6 +878,44 @@ int run(int argc, char** argv) {
         }
         if (max_frames > 0 && frames_rendered >= max_frames) {
             break;
+        }
+        using A = platform::SlotAction;
+        auto action = input.action;
+        if (!disc_path.empty() && action != A::None) {
+            if (action == A::ChooseSave || action == A::ChooseLoad) {
+                input.choosing = true;
+                saving = action == A::ChooseSave;
+                selected = saving ? 2 : 1;
+                choices = saves::previews(save_dir);
+            } else if (action == A::Cancel) {
+                input.choosing = false;
+                platform_backend->slot_message("");
+            } else if (action == A::Accept || action == A::Load || action == A::Save) {
+                if (!input.choosing) {
+                    selected = 2;
+                    saving = action == A::Save;
+                }
+                input.choosing = false;
+                const bool ok = saving ? store.save(selected) : store.load(selected);
+                const std::string label = !ok ? "Erro" : saving ? "Salvo" : store.recovered ? "Recuperado" : "Carregado";
+                platform_backend->slot_message(label + " - Slot " + std::to_string(selected));
+            }
+            if (input.choosing) {
+                const int first = saving ? 2 : 1;
+                if (action == A::Prev) selected = selected == first ? saves::slots : selected - 1;
+                if (action == A::Next) selected = selected == saves::slots ? first : selected + 1;
+                const auto it = std::find_if(choices.begin(), choices.end(), [&](const auto& p){return p.slot == selected;});
+                std::string text = saving ? "Salvar " : "Carregar ";
+                text += "< " + std::to_string(selected) + " >";
+                if (selected == 1) text += " AUTO";
+                if (it == choices.end()) text += " [--]";
+                else if (it->previous) text += " [backup]";
+                platform_backend->slot_message(text + "\nEnter: OK   Esc: voltar", it == choices.end() ? nullptr : &it->image, true);
+            }
+        }
+        if (input.choosing) {
+            platform_backend->present(system.framebuffer());
+            continue;
         }
         u32 buttons = input.buttons;
         for (const auto& p : replay) {
@@ -875,12 +941,14 @@ int run(int argc, char** argv) {
         (void)mixer.mix(audio_out, pcm, cd_pcm);
         if (std::any_of(audio_out.begin(), audio_out.end(), [](auto v){ return v != 0; })) ++audible_frames;
         platform_backend->push_audio(audio_out);
+        if (!disc_path.empty() && (!use_headless || options.autosave)) store.tick();
         ++frames_rendered;
         if (trace_writer.has_value()) {
             trace_writer->write(system.checkpoint());
         }
     }
 
+    if (options.save_slot && !store.save(options.save_slot)) return error_runtime("cannot save slot");
     if (trace_writer.has_value()) {
         trace_file.flush();
         if (!trace_file) {

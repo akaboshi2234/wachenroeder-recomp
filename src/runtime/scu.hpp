@@ -20,6 +20,7 @@ class Bus;
 class Sh2;
 
 class Scu final : public MmioDevice {
+    friend class StateArchive;
 public:
     // Interrupt source indices (fixed SCU vectors 0x40 + index).
     enum Source : int {

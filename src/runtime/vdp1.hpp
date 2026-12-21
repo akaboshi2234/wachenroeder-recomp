@@ -17,6 +17,7 @@
 namespace wach {
 
 class Vdp1 final : public MmioDevice {
+    friend class StateArchive;
 public:
     using Callback = void (*)(void*);
 

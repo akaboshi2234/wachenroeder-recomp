@@ -121,6 +121,7 @@ void Sdl3Platform::shutdown() {
 
 void Sdl3Platform::poll(InputState& input) {
     input.quit_requested = false;
+    input.action = SlotAction::None;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_GAMEPAD_ADDED && !pad_) {
@@ -131,8 +132,24 @@ void Sdl3Platform::poll(InputState& input) {
             pad_ = nullptr;
         } else if (event.type == SDL_EVENT_QUIT) {
             input.quit_requested = true;
-        } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-            input.quit_requested = true;
+        } else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+            using A = SlotAction;
+            if (input.choosing) {
+                switch (event.key.key) {
+                    case SDLK_UP: case SDLK_LEFT: input.action = A::Prev; break;
+                    case SDLK_DOWN: case SDLK_RIGHT: input.action = A::Next; break;
+                    case SDLK_RETURN: input.action = A::Accept; break;
+                    case SDLK_ESCAPE: input.action = A::Cancel; break;
+                }
+            } else {
+                switch (event.key.key) {
+                    case SDLK_F5: input.action = A::Save; break;
+                    case SDLK_F6: input.action = A::ChooseSave; break;
+                    case SDLK_F9: input.action = A::Load; break;
+                    case SDLK_F10: input.action = A::ChooseLoad; break;
+                    case SDLK_ESCAPE: input.quit_requested = true; break;
+                }
+            }
         }
     }
     input.buttons = 0;
@@ -153,6 +170,13 @@ void Sdl3Platform::poll(InputState& input) {
     bind(SDL_SCANCODE_D, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Smpc::kPadZ);
     if (keys[SDL_SCANCODE_Q] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadL;
     if (keys[SDL_SCANCODE_E] || (pad_ && SDL_GetGamepadAxis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000)) input.buttons |= Smpc::kPadR;
+}
+
+void Sdl3Platform::slot_message(const std::string& text, const video::FrameBuffer* thumb, bool paused) {
+    message_ = text;
+    preview_ = thumb ? *thumb : video::FrameBuffer{};
+    until_ = paused ? 0 : now_ms() + 2400;
+    if (audio_stream_) SDL_ClearAudioStream(audio_stream_);
 }
 
 void Sdl3Platform::present(const video::FrameBuffer& fb) {
@@ -176,6 +200,24 @@ void Sdl3Platform::present(const video::FrameBuffer& fb) {
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
     SDL_RenderTexture(renderer_, texture_, nullptr, nullptr);
+    if (!message_.empty() && (!until_ || now_ms() < until_)) {
+        const SDL_FRect panel{8, 8, 304, preview_.empty() ? 36.f : 156.f};
+        SDL_SetRenderDrawColor(renderer_, 30, 23, 18, 255);
+        SDL_RenderFillRect(renderer_, &panel);
+        SDL_SetRenderDrawColor(renderer_, 240, 200, 136, 255);
+        SDL_RenderRect(renderer_, &panel);
+        SDL_RenderDebugText(renderer_, 16, 15, message_.c_str());
+        if (!preview_.empty()) {
+            auto* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 160, 112);
+            if (t) {
+                SDL_UpdateTexture(t, nullptr, preview_.data(), 160 * 4);
+                const SDL_FRect dest{80, 44, 160, 112};
+                SDL_RenderTexture(renderer_, t, nullptr, &dest);
+                SDL_DestroyTexture(t);
+            }
+        }
+        if (!until_) SDL_Delay(16);
+    }
     SDL_RenderPresent(renderer_);
     last_frame_ = fb;
 }

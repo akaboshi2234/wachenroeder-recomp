@@ -28,6 +28,7 @@ public:
 // Stubs store bytes so that the bus behaves predictably during M0/M1 bring-up;
 // real register semantics are implemented per device as they are reversed.
 class RegisterFile {
+    friend class StateArchive;
 public:
     explicit RegisterFile(std::size_t bytes) : bytes_(bytes, 0) {}
 

@@ -44,6 +44,7 @@ struct SystemConfig {
 };
 
 class System {
+    friend class StateArchive;
 public:
     static constexpr u32 kLinesPerFrame = 263;    // NTSC
     static constexpr u32 kVBlankInLine = 225;     // VBlank IN starts at this line

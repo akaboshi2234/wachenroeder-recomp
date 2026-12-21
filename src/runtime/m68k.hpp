@@ -17,6 +17,7 @@ class Bus;
 class Scsp;
 
 class M68k {
+    friend class StateArchive;
 public:
     struct State {
         std::array<u32, 8> d{};  // D0..D7

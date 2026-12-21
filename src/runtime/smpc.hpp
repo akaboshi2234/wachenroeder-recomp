@@ -24,6 +24,7 @@
 namespace wach {
 
 class Smpc final : public MmioDevice {
+    friend class StateArchive;
 public:
     static constexpr u32 kComregOffset = 0x1Fu;  // byte offset in the 128-byte window
     static constexpr u32 kRegisterCount = 0x40;  // 64 byte-wide registers

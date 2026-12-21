@@ -23,6 +23,7 @@ struct CddaTrack {
 };
 
 class Cdda {
+    friend class StateArchive;
 public:
     Cdda();
 

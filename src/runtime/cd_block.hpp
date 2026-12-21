@@ -32,6 +32,7 @@ public:
 };
 
 class CdBlock final : public MmioDevice {
+    friend class StateArchive;
 public:
     static constexpr u32 kMaxSelectors = 24;
     static constexpr u32 kMaxBlocks = 200;

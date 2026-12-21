@@ -17,6 +17,7 @@
 namespace wach {
 
 class Scsp final : public MmioDevice {
+    friend class StateArchive;
 public:
     Scsp();
 

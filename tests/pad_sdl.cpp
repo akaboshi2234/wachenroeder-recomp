@@ -11,6 +11,23 @@ int main() {
     std::string error;
     if (!platform.init({}, &error)) { std::cerr << error; return 2; }
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) return 3;
+    using Action = wach::platform::SlotAction;
+    auto key = [&](SDL_Keycode code, Action expected) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = code;
+        SDL_PushEvent(&event);
+        platform.poll(input);
+        if (input.action != expected) return false;
+        platform.poll(input);
+        return input.action == Action::None;
+    };
+    if (!key(SDLK_F5, Action::Save) || !key(SDLK_F6, Action::ChooseSave) ||
+        !key(SDLK_F9, Action::Load) || !key(SDLK_F10, Action::ChooseLoad)) return 7;
+    input.choosing = true;
+    if (!key(SDLK_DOWN, Action::Next) || !key(SDLK_UP, Action::Prev) ||
+        !key(SDLK_RETURN, Action::Accept) || !key(SDLK_ESCAPE, Action::Cancel)) return 8;
+    input.choosing = false;
     SDL_VirtualJoystickDesc desc{};
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;

@@ -87,6 +87,7 @@ struct EdgeKeyLess {
 };
 
 class BlockRegistry {
+    friend class StateArchive;
 public:
     // Dispatch metadata for a registered AOT block. max_cycles is the static
     // worst-case SH-2 cycle cost of the whole block (0 = unknown/legacy), used

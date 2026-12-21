@@ -58,6 +58,8 @@ set(WACH_CORE_SOURCES
     src/runtime/hle_bios.cpp
     src/runtime/recomp.cpp
     src/runtime/system.cpp
+    src/runtime/state.cpp
+    src/app/saves.cpp
     src/video/software_renderer.cpp
     src/audio/mixer.cpp
     src/i18n/encoding.cpp
@@ -212,6 +214,10 @@ if(WACH_BUILD_TESTS)
     wach_apply_warnings(wach_selftest)
     add_test(NAME wach_selftest COMMAND wach_selftest)
     add_executable(wach_launcher_test tests/launcher_test.cpp)
+    add_executable(wach_saves_test tests/saves_test.cpp)
+    target_link_libraries(wach_saves_test PRIVATE wach_core)
+    wach_apply_warnings(wach_saves_test)
+    add_test(NAME wach_saves_test COMMAND wach_saves_test)
     target_link_libraries(wach_launcher_test PRIVATE wach_core)
     wach_apply_warnings(wach_launcher_test)
     add_test(NAME wach_launcher_test COMMAND wach_launcher_test)

@@ -22,6 +22,7 @@ class Smpc;
 class Scu;
 
 class HleBios {
+    friend class StateArchive;
 public:
     // Work-area addresses (WRAM-H).
     static constexpr u32 kWorkAreaBase = 0x06000000u;

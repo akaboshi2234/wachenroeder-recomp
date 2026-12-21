@@ -26,7 +26,10 @@ struct PlatformConfig {
     bool audio_enabled = true;
 };
 
+enum class SlotAction { None, Save, Load, ChooseSave, ChooseLoad, Prev, Next, Accept, Cancel };
 struct InputState {
+    SlotAction action = SlotAction::None;
+    bool choosing = false;
     bool quit_requested = false;
     // Active-high Smpc::PadButton bits, converted to active-low by INTBACK.
     u32 buttons = 0;
@@ -43,6 +46,7 @@ public:
 
     // Drains host events into *input* and returns immediately (non-blocking).
     virtual void poll(InputState& input) = 0;
+    virtual void slot_message(const std::string&, const video::FrameBuffer* = nullptr, bool = false) {}
     // Presents a finished ARGB8888 frame.
     virtual void present(const video::FrameBuffer& fb) = 0;
     // Queues interleaved S16 stereo PCM at the configured sample rate.

@@ -36,13 +36,13 @@ use the real local clock.
 | Menu | Page | Behaviour |
 |---|---|---|
 | Jogar | — | Starts the game (`--play`, with the selected game language and optional fullscreen). Without prepared data it opens the prepare page. |
-| Continuar | — | Enabled when a non-empty save exists in `<data>/saves`. Starts the game with the existing private saves directory loaded by the runtime (in-game resume is still the game's own menu). |
+| Continuar | — | Resumes the newest valid slot, or boots with the existing backup RAM for legacy installations. |
 | Música | music | Local music library extracted from your own disc (95 tracks: CRI ADX BGM + Red Book CD-DA converted to WAV): navigable playlist with title, composer(s)/credit note and duration, play/pause, previous/next, progress, volume, repeat (off/all/one) and shuffle. Missing/incomplete libraries show an extraction panel; starting the game stops playback first. See `docs/music.md`. |
 | Configurações | settings | Fullscreen when playing (passed to `--play` as `--fullscreen`), data folder path, "open data folder", artwork/module diagnostics and version. |
 | Controles | controls | Launcher navigation (keyboard + gamepad) and the current game controls (from `docs/m3-linux.md`). |
 | Idioma | language | Launcher language (pt-BR default, en-US, ja-JP; applied immediately) and game text language (ja-JP, en-US, pt-BR; passed as `--language`). |
 | Capítulos | chapters | Lists campaign chapters when `<data>/saves/chapters.json` exists; otherwise explains the feature is in preparation and shows the extracted prologue artwork. |
-| Partidas salvas | saves | Lists the files in `<data>/saves` with size and modification time; Refresh button. |
+| Partidas salvas | saves | Select a snapshot by thumbnail, slot and frame. Also lists legacy files with size and modification time. |
 | Sair | — | Closes the launcher. |
 
 Interface strings live in `src/app/launcher_core.cpp` (pt-BR, en-US, ja-JP). Preferences
@@ -142,8 +142,7 @@ blocks + CRC32/Adler32) and the layout is pixel-checked in the acceptance run.
   streams; titles are associated with album `MJCA-00028` by order/duration and marked as
   such, composers of BGM use the collective credit, and `BGM 0x32` plus the 41 short cues
   remain unconfirmed/identifier-only. See `docs/music.md`.
-- "Continuar" starts the game with the existing saves directory; resuming a campaign
-  inside the game's own menus is not verified by this task.
+- See [Save slots](SAVES.md) for keys, backup recovery and autosave detection limits.
 - "Capítulos" is a read-only list that appears once the saves/campaign snapshots task
   writes `chapters.json`; no chapter names are invented.
 - Fonts come from the packaged `assets/fonts/ui.ttf`/`display.ttf` if present, otherwise

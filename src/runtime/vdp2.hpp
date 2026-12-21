@@ -21,6 +21,7 @@ struct FrameBuffer;
 }
 
 class Vdp2 final : public MmioDevice {
+    friend class StateArchive;
 public:
     Vdp2();
 

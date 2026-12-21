@@ -14,6 +14,37 @@ next to it and update `data/formats.json`.
 | Region/area checks | Observed | Area `JT` (Japan/Taiwan? standard Saturn area symbols) — JP disc. **TODO(re):** whether `0;1` checks region itself. |
 | t148 translation boot patch | Observed | `0;1` differs in 1,210 bytes (small ranges at `0x2800+`, `0x5306+`, etc.) vs. original. **TODO(re):** disassemble ranges to identify patched functions (probably hardware ID / font / text routines). |
 
+## Campaign structure — chapter selector not applicable (GS-9183)
+
+The campaign progresses through scenes, locations and tactical battles. The
+completion conditions belong to battles; we found no separate story chapter
+with an identifiable start and clear event. Do not turn file loads or autosave
+triggers into chapter unlocks.
+
+**Disc check.** On both the original cooked track and t148 (Track 1, 2048
+payload bytes at offset 16 per 2352-byte sector), `wachlib.iso9660.Iso9660`
+returned 475 root files. Compare `list_files()` display names with the ASCII
+names in `read_file('0')`. First and last name offsets relative to that file
+are identical on both discs, spaced 18 bytes apart within each group:
+
+| Group | Entries | First / last offset |
+|---|---:|---|
+| `MM01`–`MM31.PS` | 31 | `0x5fd9e` / `0x5ffba` |
+| `EVTTK01`–`EVTTK61.PAC`, then `EVTTK99.PAC` | 62 | `0x60ae8` / `0x60f32` |
+| `INTR_00`–`INTR_09.PS` | 10 | `0x60f7a` / `0x6101c` |
+
+These are resource lists, not a chapter index. Neither executable contains
+`chapter`, `kapitel` or `episode` as case-insensitive ASCII. This search alone
+cannot rule out compressed text. As an independent check, the
+[gameplay guide](https://gamefaqs.gamespot.com/saturn/574646-wachenroder/faqs/6793)
+identifies the name and number on the victory screen as **the battle**. It
+lists battles 1–31 separately from scenes and locations, with battles 28–31
+all after the last save location. The count matches `MM`, but does not prove
+a file-to-stage mapping or a second progression system.
+Local playback checked the narrated prologue (frame 950, input cadence from
+`tests/saves_disc.py`), not a full campaign. The existing launcher placeholder
+is not disc evidence. No chapter manifest, replay or unlock logic was added.
+
 ## Filesystem & archives
 
 | Item | Status | Notes |

@@ -175,6 +175,31 @@ jobs:
       - name: C++ self-tests (CTest)
         run: ctest --test-dir build-portable --output-on-failure
 
+      - name: Launcher page and navigation smoke (headless, no game data)
+        run: |
+          mkdir -p /tmp/launcher-empty
+          for page in home prepare settings controls music language saves about; do
+            SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-portable/WachRecomp \
+              --launcher-screenshot "/tmp/launcher-$page.png" --data /tmp/launcher-empty \
+              --launcher-page "$page" --headless
+            test -s "/tmp/launcher-$page.png"
+          done
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-portable/WachRecomp \
+            --launcher-screenshot /tmp/launcher-kb.png --data /tmp/launcher-empty --launcher-page home \
+            --headless --launcher-press down,return
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-portable/WachRecomp \
+            --launcher-screenshot /tmp/launcher-pad.png --data /tmp/launcher-empty --launcher-page home \
+            --headless --launcher-press pad:down,pad:a
+          cmp -s /tmp/launcher-kb.png /tmp/launcher-pad.png
+          ! cmp -s /tmp/launcher-home.png /tmp/launcher-kb.png
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-portable/WachRecomp \
+            --launcher-screenshot /tmp/launcher-prepare.png --data /tmp/launcher-empty --launcher-page home \
+            --headless --launcher-press return
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./build-portable/WachRecomp \
+            --launcher-screenshot /tmp/launcher-back.png --data /tmp/launcher-empty --launcher-page home \
+            --headless --launcher-press down,return,escape,return
+          cmp -s /tmp/launcher-back.png /tmp/launcher-prepare.png
+
       - name: Stage and verify asset-free package
         run: python3 scripts/package-portable.py --build build-portable --platform linux
 

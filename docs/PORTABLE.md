@@ -11,7 +11,8 @@ blocks, and documentation. Disc images, extracted executables, generated C++
 blocks, compiled modules and saves always live in your private data directory
 and must never be redistributed.
 
-Open **WachRecomp** and choose **Jogar** to prepare the disc. **Idioma → Idioma do jogo**
+Open **WachRecomp** and choose **Preparar jogo** (shown as **Jogar** once the data folder
+is ready) to prepare the disc. **Idioma → Idioma do jogo**
 selects game text separately from the launcher UI. Portuguese coverage is partial;
 unmatched dialogue, images and videos may remain Japanese. No English script is supplied.
 
@@ -102,12 +103,17 @@ accept the usual flags, e.g. `--headless --frames 380 --screenshot shot.ppm
 --trace-out trace.jsonl`.
 
 When the portable executable is launched with no arguments, it opens the **graphical
-launcher** (left panel with brand/gear emblem and disc artwork, gold frame, side menu buttons,
-keyboard + gamepad navigation; pt-BR interface by default). The launcher's "Jogar" button
-runs the same `--play` flow, and without prepared data it opens a prepare page that
-wraps `--prepare` with a progress bar. Builds made with `-DWACH_ENABLE_SDL3=OFF` keep the
-CLI only. Look, palette, menus, artwork extraction and diagnostics: `docs/LAUNCHER.md`
-in the source repository.
+launcher**: a gold-framed, London-style two-column window with the brand and disc artwork
+(or the gear emblem) on the left and the actions on the right. The home card highlights
+**Jogar** (or **Preparar jogo** before the first setup) and **Continuar**, followed by
+**Configurações**, **Controles**, **Música**, **Idioma**, **Partidas salvas**, **Sobre**
+and **Sair**; keyboard, gamepad and mouse navigation all work (pt-BR interface by
+default). The launcher's **Jogar** button runs the same `--play` flow, and without
+prepared data the primary button opens a prepare page that wraps `--prepare` with a
+progress bar; **Partidas salvas** lists the ten slots with previews; **Sobre** carries
+credits and shortcuts. Builds made with `-DWACH_ENABLE_SDL3=OFF` keep the CLI only.
+Look, palette, menus, artwork extraction and diagnostics: `docs/LAUNCHER.md` in the
+source repository.
 
 After `--prepare` compiles the recompiled blocks, it also captures the title screen,
 prologue portraits and a gameplay scene from your own disc into `<data>/launcher/art/`

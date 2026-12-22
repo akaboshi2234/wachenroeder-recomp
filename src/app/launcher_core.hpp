@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <vector>
@@ -51,13 +52,13 @@ inline constexpr Rgb kAsh{0xa8, 0x9b, 0x86};        // secondary text
 // ---------------------------------------------------------------------------
 // Pages and home menu
 // ---------------------------------------------------------------------------
-enum class Page { Home, Prepare, Settings, Controls, Language, Chapters, Saves, Music };
+enum class Page { Home, Prepare, Settings, Controls, Language, Saves, Music, About };
 
 const char* page_id(Page page);  // stable CLI/JSON id ("home", "prepare", ...)
 bool parse_page(const std::string& id, Page& out);
 const char* page_title_key(Page page);
 
-enum class MenuId { Play, Continue, Music, Settings, Controls, Language, Chapters, Saves, Quit };
+enum class MenuId { Play, Continue, Settings, Controls, Music, Language, Saves, About, Quit };
 
 struct MenuEntry {
     MenuId id;
@@ -66,7 +67,9 @@ struct MenuEntry {
     bool primary;           // filled gold button
 };
 
-// Jogar, Continuar, Configurações, Controles, Idioma, Capítulos, Partidas salvas, Sair.
+// Jogar/Preparar and Continuar form the home action panel; the remaining
+// entries are the page rows: Configurações, Controles, Música, Idioma,
+// Partidas salvas, Sobre e Sair. (Wachenröder has no chapters.)
 std::span<const MenuEntry> home_menu();
 const char* menu_label_key(MenuId id);
 
@@ -99,6 +102,9 @@ struct Config {
     std::string game_language = "ja-JP";
     bool fullscreen = false;
     bool vsync = true;
+    // Scaling/filtering stay configurable for old launcher.json files and CLI
+    // users, but the launcher no longer shows controls for them: the defaults
+    // (integer scaling + sharp pixels) are the intended look.
     bool integer_scale = true, nearest = true, rewind = true, states = true;
     std::string aspect = "native";
     int speed = 2;
@@ -150,9 +156,8 @@ std::vector<std::string> find_art(const std::string& data_dir);
 bool write_png(const std::string& path, int width, int height, std::span<const u8> rgba, std::string* error = nullptr);
 
 // ---------------------------------------------------------------------------
-// Saves and chapters shown by the launcher. Today the game writes its backup
-// RAM image into <data>/saves; the robust slot format is a separate task, so
-// discovery is deliberately directory-based and never invents entries.
+// Saves listed by the launcher (10 slots: 1 automatic, 2..10 manual, plus
+// legacy files such as backup_ram.bin kept directly in <data>/saves).
 // ---------------------------------------------------------------------------
 struct SaveFile {
     std::string name;
@@ -163,15 +168,7 @@ struct SaveFile {
 std::string saves_directory(const std::string& data_dir);  // <data>/saves
 std::vector<SaveFile> list_saves(const std::string& data_dir, std::string* error = nullptr);
 bool has_any_save(const std::string& data_dir);
-
-struct Chapter {
-    int index = 0;
-    bool unlocked = false;
-    std::string title;
-};
-// Campaign chapters are listed only when recorded in <data>/saves/chapters.json
-// (future robust-saves task); an absent or empty file yields no entries.
-std::vector<Chapter> list_chapters(const std::string& data_dir);
+std::string format_local_time(std::filesystem::file_time_type time);
 
 // Launcher navigation reference shown on the "Controles" page. All three
 // fields are tr() keys so the table follows the selected UI language.

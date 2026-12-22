@@ -9,8 +9,8 @@ those files are missing.
 ## Look and feel
 
 The layout follows the London Recompiled launcher — a double gold frame with corner
-jewels, a left panel with the brand and a mechanical gear emblem, and a right column of icon
-buttons — painted with the **Wachenröder title-screen palette** (sampled from the
+jewels, a left panel with the brand and a mechanical gear emblem, and a right column of
+icon buttons — painted with the **Wachenröder title-screen palette** (sampled from the
 704×480/320×224 title frames):
 
 | Role | Colour | Where it appears |
@@ -33,19 +33,35 @@ of the same emblem, replacing the clock face of the reference launcher. The embl
 drawn with the ImGui draw list in the bronze/gold/rust palette above, so it scales with
 the window and needs no disc artwork; there is no clock or time/date text anymore.
 
+The right column of the home page keeps the game actions in a highlighted card at the
+top: status line, the primary **Jogar** button (shown as **Preparar jogo** while the data
+folder is not ready, with a progress bar while preparation runs) and **Continuar**
+(disabled until a save exists). Below the card sit the page rows. Keyboard and gamepad
+focus always starts on the first control of the newly opened page.
+
 ## Menus
 
 | Menu | Page | Behaviour |
 |---|---|---|
-| Jogar | — | Starts the game (`--play`, with the selected game language and optional fullscreen). Without prepared data it opens the prepare page. |
+| Jogar / Preparar jogo | — | Starts the game (`--play`, with the selected game language and optional fullscreen). Without prepared data, or while not ready, it opens the prepare page. |
 | Continuar | — | Resumes the newest valid slot, or boots with the existing backup RAM for legacy installations. |
-| Música | music | Local music library extracted from your own disc (95 tracks: CRI ADX BGM + Red Book CD-DA converted to WAV): navigable playlist with title, composer(s)/credit note and duration, play/pause, previous/next, progress, volume, repeat (off/all/one) and shuffle. Missing/incomplete libraries show an extraction panel; starting the game stops playback first. See `docs/music.md`. |
-| Configurações | settings | Video, speed, rewind, save states, data folder and diagnostics. |
+| Configurações | settings | Grouped in **Tela** (fullscreen, VSync, aspect), **Desempenho** (F3 speed 2x/4x, F2 rewind, save states) and **Dados e diagnóstico** (data folder, open-folder button, artwork count, module status, version). |
 | Controles | controls | Rebind all 13 Saturn inputs, restore defaults and consult launcher shortcuts. |
-| Idioma | language | Launcher language (pt-BR default, en-US, ja-JP; applied immediately) and game text language (ja-JP, en-US, pt-BR; passed as `--language`). |
-| Capítulos | chapters | Lists campaign chapters when `<data>/saves/chapters.json` exists; otherwise explains the feature is in preparation and shows the extracted prologue artwork. |
-| Partidas salvas | saves | Select a snapshot by thumbnail, slot and frame. Also lists legacy files with size and modification time. |
+| Música | music | Local music library extracted from your own disc (95 tracks: CRI ADX BGM + Red Book CD-DA converted to WAV): navigable playlist with title, composer(s)/credit note and duration, play/pause, previous/next, progress, volume, repeat (off/all/one) and shuffle. Missing/incomplete libraries show an extraction panel; starting the game stops playback first. See `docs/music.md`. |
+| Idioma | language | Launcher language (pt-BR default, en-US, ja-JP; applied immediately) and game text language (ja-JP, en-US, pt-BR; passed as `--language`). Selecting pt-BR shows the notice that the translation was AI-assisted and is still a partial draft. |
+| Partidas salvas | saves | Ten slots (1 automatic, 2–10 manual) as a list with a preview pane: selecting a slot shows its thumbnail, frame, timestamp and backup-copy marker, plus **Carregar**; other files in `saves/` (such as `backup_ram.bin`) are listed below. |
+| Sobre | about | Credits (game, music, tools), unofficial-project disclaimer, in-game shortcut reference, AI-translation notice when pt-BR is active and the project GitHub link. |
 | Sair | — | Closes the launcher. |
+| (Preparar o jogo) | prepare | Opened from the home card when the data folder is not ready. See below. |
+
+Wachenröder has no campaign chapters, so the launcher has no chapter page or chapter
+selector.
+
+The scaling options are no longer exposed in **Configurações**: integer scaling and
+nearest filtering stay enabled as fixed defaults (the intended crisp pixel look).
+Existing `launcher.json` files that set `nearest` or `integer_scale` to `false` are still
+read, honoured by `--play` and written back, so old installations keep their exact
+visual settings.
 
 Interface strings live in `src/app/launcher_core.cpp` (pt-BR, en-US, ja-JP). Preferences
 are stored in `<data>/launcher.json` (`ui_language`, `game_language`, `fullscreen`,
@@ -56,7 +72,8 @@ startup; explicit CLI overrides win. Selecting a game locale loads a string tabl
 of missing disc text.
 
 - Choose native pixels, corrected 4:3 or stretch. Stretch overrides integer scaling;
-  smaller windows fit the picture without cropping. Nearest off uses linear filtering.
+  smaller windows fit the picture without cropping. Nearest off uses linear filtering
+  (only reachable through an old config file now).
 - Hold **F3** for 2x or 4x (CPU permitting); sound is muted while advancing.
   Hold **F2** to step back through up to eight seconds in RAM. Loading a slot
   clears this history. Rewinding does not undo files already written to disk.
@@ -99,14 +116,23 @@ working setup; the game still plays through `--play` and the "Jogar" button.
 
 ## Prepare page
 
-When the data directory is not ready, the launcher opens on the prepare page: pick your
-own disc dump (`.chd`, `.cue`, `.bin`, `.iso`) with the file dialog or type the path
-(`--disc PATH` with `--launcher` pre-fills it),
-then "Iniciar preparação". The prepare pipeline runs in a background worker with a phase
-progress bar (validating, cooking Track 1, extracting `0;1`, block discovery, lifting,
-compiling, disc artwork) and shows the last log lines if it fails. The start button is
-disabled while a run is active; the window can be closed at any time and the next launch
-restarts cleanly (no `complete` marker is written until the run succeeds).
+When the data directory is not ready, the launcher home's primary button reads
+**Preparar jogo** and opens the prepare page (the page id is `prepare`; it replaces the
+reference launcher's import page). An information card explains that no game data is
+bundled or uploaded, that the disc is processed only on this computer, and what the first
+run needs: a C++20 compiler (`g++`/`clang++` or Zig), `chdman` for `.chd` files, about
+1 GB of free space and a few minutes. Below it:
+
+- **Escolher disco…** opens the file dialog for your own disc dump (`.chd`, `.cue`,
+  `.bin`, `.iso`); the manual path field below it is the fallback if the dialog does not
+  open (`--disc PATH` with `--launcher` pre-fills it).
+- **Iniciar preparação** starts the pipeline in a background worker with a progress card
+  (validating, cooking Track 1, extracting `0;1`, block discovery, lifting, compiling,
+  disc artwork, music) and shows the last log lines if it fails. The start button is
+  disabled while a run is active; the window can be closed at any time and the next
+  launch restarts cleanly (no `complete` marker is written until the run succeeds).
+- Once prepared, the page shows the completion line and a primary **Jogar** button, with
+  **Preparar novamente** below to re-cook with `--force`.
 
 ## Command-line diagnostics
 
@@ -114,9 +140,11 @@ restarts cleanly (no `complete` marker is written until the run succeeds).
 WachRecomp --launcher                              # open the launcher
 WachRecomp --launcher-page saves --data DIR        # open a specific page
 WachRecomp --launcher-screenshot PATH --data DIR   # render, save PNG (RGB, stored deflate), exit
-WachRecomp --launcher-press down,down,return ...   # scripted keyboard input for diagnostics
+WachRecomp --launcher-press down,return ...        # scripted keyboard input for diagnostics
 WachRecomp --launcher-press pad:down,pad:a ...    # scripted gamepad buttons through the pad path
 ```
+
+Pages: `home`, `prepare`, `settings`, `controls`, `music`, `language`, `saves`, `about`.
 
 `--launcher-press` also accepts music diagnostics tokens: `music:play`, `music:next`,
 `music:prev`, `music:repeat`, `music:shuffle`, `music:volume:N`, `music:select:N`,
@@ -135,22 +163,23 @@ blocks + CRC32/Adler32) and the layout is pixel-checked in the acceptance run.
 ## Tests
 
 - `wach_launcher_test` (CTest, no SDL3 required): menu/page model, pt-BR menu labels,
-  en-US/ja-JP translations and fallback, `launcher.json` round-trip and corrupt-file
-  fallback, PPM decode/encode and rejection cases, PNG writer round-trip through a
-  stored-DEFLATE reader, save listing/size formatting, chapter listing, artwork slot
-  discovery.
-- Headless UI checks against a prepared data directory (see `docs/PORTABLE.md`):
-  keyboard navigation (`down,down,return` opens Configurações and `escape` returns home),
-  gamepad navigation (`pad:down,pad:down,pad:a` opens Configurações, `pad:b` returns
-  home), activate-on-first-press (`down,return` runs Jogar, which spawns
-  `WachRecomp --play --data <dir> --language <locale>` as a child process while the
-  launcher hides until the game exits), every page renders and the screenshot is saved
-  as PNG.
+  en-US/ja-JP translations and fallback (including the new About/Saves/Prepare strings
+  and the hidden scaling keys), `launcher.json` round-trip, v1→v2 migration preserving
+  hidden `nearest`/`integer_scale`, corrupt-file fallback, PPM decode/encode and rejection
+  cases, PNG writer round-trip through a stored-DEFLATE reader, save listing/size/time
+  formatting, artwork slot discovery.
+- Headless UI checks against an empty data directory (no save, so **Continuar** is
+  disabled): keyboard navigation (`down,return` opens Configurações) renders the same
+  image as gamepad navigation (`pad:down,pad:a`), and `down,return,escape,return`
+  matches a plain `return` (escape goes home and focus lands back on the primary action,
+  which opens the prepare page). With a prepared data directory every page renders and
+  the screenshot is saved as PNG; the portable smoke test renders every page headlessly;
+  CI renders them too (Linux portable job) without any game data.
 
 ## Limitations
 
-- The launcher needs SDL3. Builds configured with `-DWACH_ENABLE_SDL3=OFF` (the CI
-  portable jobs) keep the CLI only; `--launcher*` flags then exit with a usage error.
+- The launcher needs SDL3. Builds configured with `-DWACH_ENABLE_SDL3=OFF` (the Linux
+  gcc CI job) keep the CLI only; `--launcher*` flags then exit with a usage error.
 - The music page requires SDL3 audio; on headless/no-SDL3 builds the library is still
   extracted (`--extract-music`) and inspected, but playback is unavailable. Windows
   runtime validation of the music player was not possible on this Linux host (shared
@@ -160,8 +189,8 @@ blocks + CRC32/Adler32) and the layout is pixel-checked in the acceptance run.
   such, composers of BGM use the collective credit, and `BGM 0x32` plus the 41 short cues
   remain unconfirmed/identifier-only. See `docs/music.md`.
 - See [Save slots](SAVES.md) for keys, backup recovery and autosave detection limits.
-- "Capítulos" is a read-only list that appears once the saves/campaign snapshots task
-  writes `chapters.json`; no chapter names are invented.
+- Wachenröder has no chapters, so there is no chapter selector or chapter list; the
+  About page covers credits and shortcuts instead.
 - Fonts come from the packaged `assets/fonts/ui.ttf`/`display.ttf` if present, otherwise
   common system fonts (DejaVu/Liberation/Noto on Linux, Segoe UI/Georgia on Windows,
   including a CJK face for Japanese); with none available Dear ImGui's built-in font is

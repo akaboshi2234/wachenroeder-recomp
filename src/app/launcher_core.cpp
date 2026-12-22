@@ -32,9 +32,9 @@ const char* page_id(Page page) {
         case Page::Settings: return "settings";
         case Page::Controls: return "controls";
         case Page::Language: return "language";
-        case Page::Chapters: return "chapters";
         case Page::Saves: return "saves";
         case Page::Music: return "music";
+        case Page::About: return "about";
     }
     return "home";
 }
@@ -46,9 +46,9 @@ bool parse_page(const std::string& id, Page& out) {
         {"settings", Page::Settings},
         {"controls", Page::Controls},
         {"language", Page::Language},
-        {"chapters", Page::Chapters},
         {"saves", Page::Saves},
         {"music", Page::Music},
+        {"about", Page::About},
     }};
     for (const auto& [name, page] : table) {
         if (id == name) {
@@ -66,9 +66,9 @@ const char* page_title_key(Page page) {
         case Page::Settings: return "menu.settings";
         case Page::Controls: return "menu.controls";
         case Page::Language: return "menu.language";
-        case Page::Chapters: return "menu.chapters";
         case Page::Saves: return "menu.saves";
         case Page::Music: return "menu.music";
+        case Page::About: return "menu.about";
     }
     return "home.title";
 }
@@ -77,12 +77,12 @@ const char* menu_label_key(MenuId id) {
     switch (id) {
         case MenuId::Play: return "menu.play";
         case MenuId::Continue: return "menu.continue";
-        case MenuId::Music: return "menu.music";
         case MenuId::Settings: return "menu.settings";
         case MenuId::Controls: return "menu.controls";
+        case MenuId::Music: return "menu.music";
         case MenuId::Language: return "menu.language";
-        case MenuId::Chapters: return "menu.chapters";
         case MenuId::Saves: return "menu.saves";
+        case MenuId::About: return "menu.about";
         case MenuId::Quit: return "menu.quit";
     }
     return "";
@@ -92,12 +92,12 @@ std::span<const MenuEntry> home_menu() {
     static constexpr std::array<MenuEntry, 9> kEntries = {{
         {MenuId::Play, "menu.play", "play", true},
         {MenuId::Continue, "menu.continue", "continue", false},
-        {MenuId::Music, "menu.music", "music", false},
         {MenuId::Settings, "menu.settings", "settings", false},
         {MenuId::Controls, "menu.controls", "controls", false},
+        {MenuId::Music, "menu.music", "music", false},
         {MenuId::Language, "menu.language", "language", false},
-        {MenuId::Chapters, "menu.chapters", "chapters", false},
         {MenuId::Saves, "menu.saves", "saves", false},
+        {MenuId::About, "menu.about", "about", false},
         {MenuId::Quit, "menu.quit", "quit", false},
     }};
     return kEntries;
@@ -137,13 +137,14 @@ const Translation kTranslations[] = {
     {"brand.title", "WACHENRÖDER", "WACHENRÖDER", "WACHENRÖDER"},
     {"brand.subtitle", "R E C O M P I L A D O", "R E C O M P I L E D", "リコンパイル版"},
     {"menu.play", "Jogar", "Play", "プレイ"},
+    {"menu.prepare", "Preparar jogo", "Prepare game", "ゲームを準備"},
     {"menu.continue", "Continuar", "Continue", "続きから"},
     {"menu.music", "Música", "Music", "音楽"},
     {"menu.settings", "Configurações", "Settings", "設定"},
     {"menu.controls", "Controles", "Controls", "操作"},
     {"menu.language", "Idioma", "Language", "言語"},
-    {"menu.chapters", "Capítulos", "Chapters", "チャプター"},
     {"menu.saves", "Partidas salvas", "Saved games", "セーブデータ"},
+    {"menu.about", "Sobre", "About", "情報"},
     {"menu.quit", "Sair", "Quit", "終了"},
     {"back", "Voltar", "Back", "戻る"},
     {"status.ready", "Pronto para jogar", "Ready to play", "プレイ準備完了"},
@@ -180,10 +181,19 @@ const Translation kTranslations[] = {
     {"prepare.manual_hint", "Se a janela de escolha não abrir, cole ou digite o caminho abaixo:",
      "If the file dialog does not open, paste or type the path below:", "ファイル選択が開かない場合は、下にパスを入力してください："},
     {"prepare.running", "Preparação em andamento…", "Preparation in progress…", "準備中…"},
-    {"prepare.done", "Preparação concluída. O jogo está pronto para jogar.", "Preparation complete. The game is ready to play.",
+    {"prepare.done", "Preparação concluída. Pronto para jogar.", "Preparation complete. Ready to play.",
      "準備が完了しました。プレイできます。"},
     {"prepare.needs_disc", "Escolha o arquivo do disco antes de iniciar.", "Choose the disc file before starting.",
      "開始する前にディスクファイルを選択してください。"},
+    {"prepare.requirements",
+     "Nada do jogo é incluído ou enviado: o disco é lido e processado só neste computador. A primeira preparação "
+     "pede um compilador C++20 (g++/clang++ ou Zig), chdman para arquivos .chd, cerca de 1 GB de espaço livre e "
+     "alguns minutos.",
+     "Nothing from the game is bundled or uploaded: the disc is read and processed only on this computer. The "
+     "first preparation needs a C++20 compiler (g++/clang++ or Zig), chdman for .chd files, about 1 GB of free "
+     "space and a few minutes.",
+     "ゲームのデータは同梱・送信されません。ディスクはこのパソコン内だけで読み込まれ処理されます。初回の準備には "
+     "C++20 コンパイラ（g++/clang++ または Zig）、.chd 用の chdman、約 1 GB の空き容量が必要で、数分かかります。"},
     {"prepare.log", "Últimas linhas do registro:", "Last log lines:", "ログの最後："},
     {"prepare.phase.validating", "Validando o disco", "Validating the disc", "ディスクを検証中"},
     {"prepare.phase.cooking", "Preparando a Track 1", "Cooking Track 1", "Track 1 を変換中"},
@@ -194,12 +204,16 @@ const Translation kTranslations[] = {
     {"prepare.phase.art", "Extraindo imagens do disco", "Extracting disc artwork", "ディスク画像を抽出中"},
     {"prepare.phase.ready", "Pronto", "Ready", "完了"},
     {"settings.title", "Configurações", "Settings", "設定"},
+    {"settings.display", "Tela", "Display", "画面"},
+    {"settings.performance", "Desempenho", "Performance", "動作"},
+    {"settings.data", "Dados e diagnóstico", "Data and diagnostics", "データと診断"},
     {"settings.fullscreen", "Tela cheia ao jogar", "Fullscreen when playing", "プレイ時にフルスクリーン"},
-    {"settings.note", "A opção de tela cheia é enviada ao jogo ao iniciar. O restante é diagnóstico da pasta de dados.",
-     "The fullscreen option is passed to the game when it starts. The rest is diagnostics for the data folder.",
-     "フルスクリーン設定はゲーム起動時に渡されます。その他はデータフォルダの情報です。"},
-    {"settings.nearest", "Pixels nítidos (nearest)", "Sharp pixels (nearest)", "最近傍補間"},
-    {"settings.integer", "Escala inteira", "Integer scaling", "整数倍表示"},
+    {"settings.note",
+     "As opções de tela e desempenho são aplicadas quando o jogo inicia. Os diagnósticos abaixo mostram o estado da "
+     "pasta de dados.",
+     "Display and performance options are applied when the game starts. The diagnostics below show the state of the "
+     "data folder.",
+     "画面と動作の設定はゲーム起動時に適用されます。下の診断はデータフォルダの状態を表示します。"},
     {"settings.aspect", "Proporção", "Aspect ratio", "画面比率"},
     {"settings.native", "Original", "Native", "原寸比"},
     {"settings.stretch", "Esticar", "Stretch", "引き伸ばす"},
@@ -264,14 +278,12 @@ const Translation kTranslations[] = {
     {"language.pt", "Português (Brasil)", "Português (Brasil)", "ポルトガル語（ブラジル）"},
     {"language.en", "English", "English", "英語"},
     {"language.ja", "日本語", "日本語", "日本語"},
-    {"chapters.title", "Capítulos", "Chapters", "チャプター"},
-    {"chapters.empty",
-     "Nenhum capítulo registrado ainda. O launcher mostra os capítulos conforme o progresso for salvo pelo jogo "
-     "(recurso em preparação).",
-     "No chapters recorded yet. The launcher lists chapters as the game saves progress (feature in preparation).",
-     "登録されたチャプターはまだありません。ゲームの進行が保存されるとここに表示されます（準備中の機能）。"},
-    {"chapters.art_caption", "Arte do prólogo extraída do seu disco", "Prologue art extracted from your disc",
-     "お持ちのディスクから抽出したプロローグ画像"},
+    {"language.ai_notice",
+     "A tradução para português do Brasil foi feita com auxílio de inteligência artificial (IA) e ainda é um "
+     "rascunho parcial; textos sem correspondência continuam em japonês.",
+     "The Brazilian Portuguese translation was made with the help of artificial intelligence (AI) and is still a "
+     "partial draft; unmatched text stays in Japanese.",
+     "ブラジルポルトガル語の翻訳には人工知能（AI）の支援が使われており、まだ部分的な下書きです。対応しないテキストは日本語のままです。"},
     {"saves.title", "Partidas salvas", "Saved games", "セーブデータ"},
     {"saves.empty",
      "Nenhuma partida salva ainda. Ao jogar, os arquivos ficam na pasta saves da sua pasta de dados.",
@@ -281,9 +293,18 @@ const Translation kTranslations[] = {
     {"saves.size", "Tamanho", "Size", "サイズ"},
     {"saves.modified", "Modificado", "Modified", "更新日時"},
     {"saves.refresh", "Atualizar", "Refresh", "更新"},
-    {"saves.note", "Slot 1: automático. Slots 2 a 10: manuais. F6 para salvar, F10 para carregar.",
-     "Slot 1: automatic. Slots 2–10: manual. F6 to save, F10 to load.",
-     "スロット1：自動。2～10：手動。F6：セーブ、F10：ロード。"},
+    {"saves.auto", "Automático", "Automatic", "自動"},
+    {"saves.manual", "Manual", "Manual", "手動"},
+    {"saves.empty_slot", "vazio", "empty", "空き"},
+    {"saves.load", "Carregar", "Load", "ロード"},
+    {"saves.recovered", "cópia de segurança", "backup copy", "バックアップ"},
+    {"saves.frame", "Quadro %u", "Frame %u", "フレーム %u"},
+    {"saves.slot_label", "Slot %d · %s", "Slot %d · %s", "スロット %d · %s"},
+    {"saves.files_title", "Outros arquivos na pasta saves", "Other files in the saves folder", "saves フォルダのその他のファイル"},
+    {"saves.note",
+     "Slot 1: automático. Slots 2 a 10: manuais. No jogo: F5/F9 salvam e carregam o slot 2; F6/F10 escolhem outro slot.",
+     "Slot 1: automatic. Slots 2–10: manual. In game: F5/F9 save and load slot 2; F6/F10 pick another slot.",
+     "スロット1：自動。2～10：手動。ゲーム内：F5/F9 でスロット2にセーブ／ロード、F6/F10 でスロットを選択。"},
     {"notice.game_closed", "O jogo foi encerrado. Partidas salvas foram atualizadas.", "The game has exited. Saved games were refreshed.",
      "ゲームを終了しました。セーブデータを更新しました。"},
     {"notice.game_failed", "Não foi possível iniciar o jogo.", "Could not start the game.", "ゲームを起動できませんでした。"},
@@ -362,6 +383,51 @@ const Translation kTranslations[] = {
     {"notice.music_extract_failed", "A extração das músicas falhou. O jogo continua funcionando normalmente.",
      "Music extraction failed. The game keeps working normally.", "音楽の抽出に失敗しました。ゲームは通常どおり動作します。"},
     {"notice.music_extract_done", "Músicas extraídas com sucesso.", "Music extracted successfully.", "音楽を抽出しました。"},
+    {"about.title", "Sobre", "About", "情報"},
+    {"about.tagline",
+     "Port para PC feito por fãs do Wachenröder de Sega Saturn (1998), um projeto de preservação sem fins comerciais.",
+     "Fan-made PC port of the 1998 Sega Saturn game Wachenröder, a non-commercial preservation project.",
+     "1998 年のセガサターン用『ヴァッヘンローダー』を対象にした、非営利のファン制作 PC 移植・保存プロジェクトです。"},
+    {"about.credits", "Créditos", "Credits", "クレジット"},
+    {"about.game",
+     "Wachenröder (ウォーヘンローダー) — Sega Saturn, Japão, 1998. Série GS-9183. Publicado pela SEGA; "
+     "desenvolvido pela TNS (registros da comunidade). Todos os direitos sobre o jogo, personagens, música e textos "
+     "pertencem aos seus respectivos detentores.",
+     "Wachenröder (ウォーヘンローダー) — Sega Saturn, Japan, 1998. Serial GS-9183. Published by SEGA; developed by "
+     "TNS (community records). All rights to the game, characters, music and text belong to their respective owners.",
+     "『ヴァッヘンローダー』— セガサターン、日本、1998 年。型番 GS-9183。発売は SEGA、開発は TNS（コミュニティ記録）。"
+     "ゲーム・キャラクター・音楽・テキストの権利はそれぞれの権利者に帰属します。"},
+    {"about.music",
+     "Música: Ian McDonald (tema principal e faixas CD-DA) e Takayuki Negishi, Studio PJ (Kennosuke Suemura) e "
+     "T's MUSIC (Satoshi Miyashita, CHAMY) nas faixas BGM. Créditos por faixa na página Música.",
+     "Music: Ian McDonald (main theme and CD-DA tracks) and Takayuki Negishi, Studio PJ (Kennosuke Suemura) and "
+     "T's MUSIC (Satoshi Miyashita, CHAMY) on BGM tracks. Per-track credits are on the Music page.",
+     "音楽：Ian McDonald（メインテーマと CD-DA 曲）、BGM は Takayuki Negishi、Studio PJ（Kennosuke Suemura）、"
+     "T's MUSIC（Satoshi Miyashita、CHAMY）。曲ごとのクレジットは音楽ページにあります。"},
+    {"about.disclaimer",
+     "Projeto não oficial, sem vínculo nem endosso da SEGA. Nenhum arquivo do jogo acompanha este pacote: o launcher "
+     "usa apenas a sua cópia original do disco.",
+     "Unofficial project, not affiliated with or endorsed by SEGA. No game files ship with this package: the launcher "
+     "only uses your own original disc copy.",
+     "非公式プロジェクトであり、SEGA との提携・承認関係はありません。このパッケージにゲームファイルは含まれず、"
+     "ランチャーはお持ちのオリジナルディスクのみを使用します。"},
+    {"about.tools",
+     "Tecnologia: SDL3 (licença zlib), Dear ImGui (licença MIT) e ferramentas em Python. Veja docs/credits.md no "
+     "repositório para as referências e fontes.",
+     "Technology: SDL3 (zlib license), Dear ImGui (MIT license) and Python tools. See docs/credits.md in the "
+     "repository for references and sources.",
+     "技術：SDL3（zlib ライセンス）、Dear ImGui（MIT ライセンス）、Python ツール。参照・出典はリポジトリの "
+     "docs/credits.md にあります。"},
+    {"about.shortcuts", "Atalhos no jogo", "In-game shortcuts", "ゲーム内ショートカット"},
+    {"about.shortcut.rewind", "Voltar no tempo (segure)", "Rewind (hold)", "巻き戻し（押し続ける）"},
+    {"about.shortcut.fast", "Acelerar (segure)", "Fast-forward (hold)", "早送り（押し続ける）"},
+    {"about.shortcut.save", "Salvar no slot 2 / escolher outro slot", "Save to slot 2 / choose another slot",
+     "スロット2にセーブ／別スロットを選択"},
+    {"about.shortcut.load", "Carregar o slot 2 / escolher outro slot", "Load slot 2 / choose another slot",
+     "スロット2をロード／別スロットを選択"},
+    {"about.shortcut.quit", "Sair do jogo", "Quit the game", "ゲームを終了"},
+    {"about.github", "GitHub do projeto", "Project on GitHub", "GitHub リポジトリ"},
+    {"about.github_hint", "Código-fonte, notas e atualizações.", "Source code, notes and updates.", "ソースコード・記事・更新情報。"},
     {"home.title", "Wachenröder", "Wachenröder", "ヴァッヘンローダー"},
 };
 
@@ -804,13 +870,11 @@ bool write_png(const std::string& path, int width, int height, std::span<const u
 }
 
 // ---------------------------------------------------------------------------
-// Saves and chapters
+// Saves
 // ---------------------------------------------------------------------------
 std::string saves_directory(const std::string& data_dir) { return fs::resolve_path(data_dir, "saves"); }
 
-namespace {
-
-std::string format_local_modified(std::filesystem::file_time_type time) {
+std::string format_local_time(std::filesystem::file_time_type time) {
     // Portable file_clock -> system_clock conversion (libstdc++ lacks
     // file_clock::to_sys before GCC 14).
     const auto system_time = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
@@ -827,8 +891,6 @@ std::string format_local_modified(std::filesystem::file_time_type time) {
     return buffer;
 }
 
-}  // namespace
-
 std::vector<SaveFile> list_saves(const std::string& data_dir, std::string* error) {
     std::vector<SaveFile> saves;
     const std::string dir = saves_directory(data_dir);
@@ -842,7 +904,7 @@ std::vector<SaveFile> list_saves(const std::string& data_dir, std::string* error
         if (file.name.empty() || file.name[0] == '.') continue;
         file.size = static_cast<u64>(entry.file_size(ec));
         if (ec) file.size = 0;
-        file.modified = format_local_modified(entry.last_write_time(ec));
+        file.modified = format_local_time(entry.last_write_time(ec));
         saves.push_back(std::move(file));
     }
     if (ec && error != nullptr) *error = ec.message();
@@ -855,34 +917,6 @@ bool has_any_save(const std::string& data_dir) {
         if (save.size > 0) return true;
     }
     return false;
-}
-
-std::vector<Chapter> list_chapters(const std::string& data_dir) {
-    std::vector<Chapter> chapters;
-    const std::string path = fs::resolve_path(saves_directory(data_dir), "chapters.json");
-    if (!fs::is_regular_file(path)) return chapters;
-    std::string text;
-    if (!fs::read_text_file(path, text)) return chapters;
-    i18n::Json root;
-    if (!i18n::parse_json(text, root) || !root.is_array()) return chapters;
-    int index = 0;
-    for (const i18n::Json& item : root.items()) {
-        Chapter chapter;
-        chapter.index = index++;
-        if (item.is_string()) {
-            chapter.title = item.as_string();
-            chapter.unlocked = true;
-        } else if (item.is_object()) {
-            if (const i18n::Json* title = item.find("title"); title != nullptr && title->is_string()) chapter.title = title->as_string();
-            if (const i18n::Json* unlocked = item.find("unlocked"); unlocked != nullptr && unlocked->is_bool()) {
-                chapter.unlocked = unlocked->as_bool();
-            } else {
-                chapter.unlocked = true;
-            }
-        }
-        chapters.push_back(std::move(chapter));
-    }
-    return chapters;
 }
 
 std::string format_byte_size(u64 bytes, const std::string& locale) {

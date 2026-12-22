@@ -128,8 +128,8 @@ private:
     std::vector<saves::Preview> previews_;
     std::array<SDL_Texture*, saves::slots + 1> thumbs_{};
     int resume_ = 0;
+    int selected_slot_ = 1;
     bool refresh_slots_ = false;
-    std::vector<Chapter> chapters_;
     music::Library music_lib_;
     music::PlaylistState playlist_;
     std::unique_ptr<music::MusicAudio> audio_;
@@ -149,6 +149,7 @@ private:
     SDL_Gamepad* pad_ = nullptr;
     std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> scripted_buttons_{};
     bool scripted_pad_active_ = false;
+    bool pending_focus_ = true;  // focus the first widget of a newly opened page
     bool nav_armed_ = true;  // neutral state arms the next pad direction
     bool prev_east_ = false;
 
@@ -210,6 +211,9 @@ private:
     void release_script_input();
     void poll_prepare();
     void poll_picked_disc();
+    void prepare_state(float& fraction, std::string& message, std::string& log) const;
+    const saves::Preview* preview_for_slot(int slot) const;
+    int default_save_slot() const;
 
     void draw_frame(bool& captured);
     void menu_pad();
@@ -224,9 +228,9 @@ private:
     void draw_settings();
     void draw_controls();
     void draw_language();
-    void draw_chapters();
     void draw_saves();
     void draw_music();
+    void draw_about();
     void draw_bindings(std::span<const BindingRow> rows);
 
     void start_prepare(bool force);
@@ -366,6 +370,9 @@ void Launcher::init_script() {
         start = comma + 1;
     }
     script_done_ = script_.empty();
+    // Let the first frame apply the initial keyboard/pad focus before the
+    // scripted input starts, so the first token acts on the focused page item.
+    if (!script_.empty()) cooldown_frames_ = 3;
 }
 
 bool Launcher::init() {
@@ -406,8 +413,8 @@ bool Launcher::init() {
     if (page_ == Page::Saves) {
         std::string ignored;
         saves_ = list_saves(options_.data_dir, &ignored);
+        selected_slot_ = default_save_slot();
     }
-    if (page_ == Page::Chapters) chapters_ = list_chapters(options_.data_dir);
     if (!options_.press.empty()) {
         // Scripted diagnostics must not be perturbed by wherever the mouse is.
         io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
@@ -448,14 +455,39 @@ void Launcher::refresh_state() {
     for (const auto& p : previews_) {
         auto*& tex = thumbs_[p.slot];
         tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 160, 112);
-        if (tex) SDL_UpdateTexture(tex, nullptr, p.image.data(), 160 * 4);
+        if (tex) {
+            SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+            SDL_UpdateTexture(tex, nullptr, p.image.data(), 160 * 4);
+        }
     }
     for (const SaveFile& save : saves_) {
         if (save.size > 0 && save.name == "backup_ram.bin") has_saves_ = true;
     }
-    chapters_ = list_chapters(options_.data_dir);
     load_art();
     refresh_music(false);
+}
+
+void Launcher::prepare_state(float& fraction, std::string& message, std::string& log) const {
+    fraction = 0.0f;
+    message.clear();
+    log.clear();
+    if (prep_ != nullptr) {
+        std::lock_guard<std::mutex> guard(prep_->mutex);
+        fraction = prep_->fraction;
+        message = prep_->message;
+        log = prep_->log;
+    }
+}
+
+const saves::Preview* Launcher::preview_for_slot(int slot) const {
+    for (const saves::Preview& preview : previews_) {
+        if (preview.slot == slot) return &preview;
+    }
+    return nullptr;
+}
+
+int Launcher::default_save_slot() const {
+    return previews_.empty() ? 1 : previews_.front().slot;
 }
 
 void Launcher::load_art() {
@@ -1380,13 +1412,15 @@ void draw_icon(ImDrawList* d, ImVec2 center, const char* icon, ImU32 color, bool
         d->AddCircle(ImVec2(x, y), 8, color, 24, 1.5f);
         d->AddEllipse(ImVec2(x, y), ImVec2(3.5f, 8), color, 0.0f, 20, 1.3f);
         d->AddLine(ImVec2(x - 8, y), ImVec2(x + 8, y), color, 1.2f);
-    } else if (std::strcmp(icon, "chapters") == 0) {
-        d->AddRect(ImVec2(x - 9, y - 7), ImVec2(x + 9, y + 7), color, 1.0f, 0, 1.6f);
-        d->AddLine(ImVec2(x, y - 7), ImVec2(x, y + 7), color, 1.4f);
-        for (int i = -1; i <= 1; ++i) {
-            d->AddLine(ImVec2(x - 6, y + i * 3.0f), ImVec2(x - 2, y + i * 3.0f), color, 1.0f);
-            d->AddLine(ImVec2(x + 3, y + i * 3.0f), ImVec2(x + 6, y + i * 3.0f), color, 1.0f);
-        }
+    } else if (std::strcmp(icon, "prepare") == 0) {
+        // Disc/import arrow dropping into a tray (same idea as the London import icon).
+        d->AddLine(ImVec2(x, y - 9), ImVec2(x, y + 3), color, 1.8f);
+        d->AddTriangleFilled(ImVec2(x - 5, y - 1), ImVec2(x + 5, y - 1), ImVec2(x, y + 5), color);
+        d->AddLine(ImVec2(x - 8, y + 8), ImVec2(x + 8, y + 8), color, 1.8f);
+    } else if (std::strcmp(icon, "about") == 0) {
+        d->AddCircle(ImVec2(x, y), 8.5f, color, 24, 1.5f);
+        d->AddCircleFilled(ImVec2(x, y - 4.5f), 1.4f, color);
+        d->AddLine(ImVec2(x, y - 1.0f), ImVec2(x, y + 5.0f), color, 1.8f);
     } else if (std::strcmp(icon, "saves") == 0) {
         d->AddRect(ImVec2(x - 7, y - 8), ImVec2(x + 7, y + 8), color, 1.0f, 0, 1.6f);
         d->AddRect(ImVec2(x - 4, y + 2), ImVec2(x + 4, y + 8), color);
@@ -1446,16 +1480,15 @@ void Launcher::handle_menu(MenuId id) {
         case MenuId::Settings: set_page(Page::Settings); break;
         case MenuId::Controls: set_page(Page::Controls); break;
         case MenuId::Language: set_page(Page::Language); break;
-        case MenuId::Chapters:
-            set_page(Page::Chapters);
-            chapters_ = list_chapters(options_.data_dir);
-            break;
         case MenuId::Saves: {
             set_page(Page::Saves);
             std::string ignored;
             saves_ = list_saves(options_.data_dir, &ignored);
+            refresh_state();
+            selected_slot_ = default_save_slot();
             break;
         }
+        case MenuId::About: set_page(Page::About); break;
         case MenuId::Music:
             set_page(Page::Music);
             refresh_music(false);
@@ -1467,120 +1500,187 @@ void Launcher::handle_menu(MenuId id) {
 
 void Launcher::draw_home() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
+    const ImVec4 blue(0.63f, 0.63f, 0.97f, 1.0f);
+    const std::span<const MenuEntry> menu = home_menu();
+
+    // Main action panel: game status and the two main actions (Play/Prepare and
+    // Continue) in a highlighted card, with the launcher pages listed below.
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.035f, 0.028f, 0.78f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 6.0f));
+    ImGui::BeginChild("home_panel", ImVec2(0.0f, 0.0f),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened, 0);
+    if (pending_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        pending_focus_ = false;
+    }
     if (ready_) {
         ImGui::TextColored(gold, "%s", T("status.ready"));
     } else {
-        ImGui::TextColored(ImVec4(0.63f, 0.63f, 0.97f, 1.0f), "%s", T("status.unprepared"));
+        ImGui::TextColored(blue, "%s", T(prep_active_ ? "status.preparing" : "status.unprepared"));
         ImGui::TextWrapped("%s", T("home.lead"));
     }
-    if (!notice_.empty()) ImGui::TextColored(gold, "%s", notice_.c_str());
-    if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-    ImGui::Separator();
-    for (const MenuEntry& entry : home_menu()) {
-        const bool enabled = entry.id != MenuId::Continue || has_saves_;
-        const float height = entry.primary ? 50.0f : 38.0f;
-        if (action_button(T(entry.label_key), entry.icon, entry.primary, height, enabled)) {
-            handle_menu(entry.id);
-        }
+    if (prep_active_) {
+        // Progress line for the home card; details stay on the prepare page.
+        float fraction = 0.0f;
+        std::string message, log;
+        prepare_state(fraction, message, log);
+        ImGui::ProgressBar(std::clamp(fraction, 0.0f, 1.0f), ImVec2(-1.0f, 0.0f));
+        if (!message.empty()) ImGui::TextUnformatted(message.c_str());
     }
-    if (!has_saves_) ImGui::TextDisabled("%s", T("home.saves_none"));
+    if (!notice_.empty()) ImGui::TextWrapped("%s", notice_.c_str());
+    if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
+    ImGui::Spacing();
+    if (!menu.empty()) {
+        const MenuEntry& play = menu[0];
+        const char* label = T(ready_ ? play.label_key : "menu.prepare");
+        if (action_button(label, ready_ ? play.icon : "prepare", true, 52.0f, true)) handle_menu(play.id);
+    }
+    if (menu.size() > 1) {
+        const MenuEntry& cont = menu[1];
+        if (action_button(T(cont.label_key), cont.icon, false, 40.0f, has_saves_)) handle_menu(cont.id);
+        if (!has_saves_) ImGui::TextDisabled("%s", T("home.saves_none"));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    ImGui::Spacing();
+    for (std::size_t i = 2; i < menu.size(); ++i) {
+        const MenuEntry& entry = menu[i];
+        if (action_button(T(entry.label_key), entry.icon, false, 36.0f, true)) handle_menu(entry.id);
+    }
 }
 
 void Launcher::draw_prepare() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    bool running = false;
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
     float fraction = 0.0f;
     std::string message;
     std::string log;
-    if (prep_ != nullptr) {
-        std::lock_guard<std::mutex> guard(prep_->mutex);
-        running = prep_->running;
-        fraction = prep_->fraction;
-        message = prep_->message;
-        log = prep_->log;
-    }
-    if (prep_active_ && !running) running = true;
+    prepare_state(fraction, message, log);
+    const bool busy = prep_active_;
+
+    // Info/warning card: local-only processing, requirements and time.
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.035f, 0.028f, 0.78f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 5.0f));
+    ImGui::BeginChild("prepare_intro", ImVec2(0.0f, 0.0f),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened, 0);
+    ImGui::TextWrapped("%s", T("prepare.intro"));
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
+    ImGui::TextWrapped("%s", T("prepare.requirements"));
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+
     if (!error_.empty()) {
         ImGui::TextWrapped("%s", error_.c_str());
         if (!log.empty()) {
-            ImGui::TextDisabled("%s", T("prepare.log"));
+            ImGui::PushStyleColor(ImGuiCol_Text, ash);
+            ImGui::TextUnformatted(T("prepare.log"));
+            ImGui::PopStyleColor();
             std::string tail = log;
             if (tail.size() > 1400) tail = tail.substr(tail.size() - 1400);
             ImGui::TextWrapped("%s", tail.c_str());
         }
-        ImGui::Separator();
+        ImGui::Spacing();
     }
-    if (ready_ && !prep_active_) {
-        ImGui::TextColored(gold, "%s", T("prepare.done"));
-        if (!notice_.empty()) ImGui::TextWrapped("%s", notice_.c_str());
-        ImGui::TextWrapped("%s", T("prepare.intro"));
-    } else {
-        ImGui::TextWrapped("%s", T("prepare.intro"));
+
+    if (ready_ && !busy) {
+        ImGui::PushStyleColor(ImGuiCol_Text, gold);
+        ImGui::TextWrapped("%s", notice_.empty() ? T("prepare.done") : notice_.c_str());
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+        if (action_button(T("menu.play"), "play", true, 46.0f, true)) launch_game(false);
+        ImGui::Spacing();
     }
-    ImGui::Separator();
+
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
     ImGui::TextUnformatted(T("prepare.disc_label"));
-    const bool editable = !prep_active_;
-    ImGui::BeginDisabled(!editable);
+    ImGui::PopStyleColor();
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(T("prepare.choose"), ImVec2(-1.0f, 34.0f))) {
+        static const SDL_DialogFileFilter filters[2] = {{"Wachenröder disc", "chd;cue;bin;iso"}, {"All files", "*"}};
+        SDL_ShowOpenFileDialog(on_disc_picked, nullptr, win_, filters, 2, nullptr, false);
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
+    ImGui::TextWrapped("%s", T("prepare.manual_hint"));
+    ImGui::PopStyleColor();
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::InputText("##disc", disc_buffer_.data(), disc_buffer_.size())) {
         disc_buffer_[disc_buffer_.size() - 1] = '\0';
     }
     if (disc_buffer_[0] == '\0') ImGui::TextDisabled("%s", T("prepare.none"));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.66f, 0.61f, 0.53f, 1.0f));
-    ImGui::TextWrapped("%s", T("prepare.manual_hint"));
-    ImGui::PopStyleColor();
-    if (ImGui::Button(T("prepare.choose"), ImVec2(-1.0f, 34.0f))) {
-        static const SDL_DialogFileFilter filters[2] = {{"Wachenröder disc", "chd;cue;bin;iso"}, {"All files", "*"}};
-        SDL_ShowOpenFileDialog(on_disc_picked, nullptr, win_, filters, 2, nullptr, false);
-    }
     ImGui::Spacing();
-    const bool can_start = disc_buffer_[0] != '\0' && !prep_active_;
+    const bool can_start = disc_buffer_[0] != '\0' && !busy;
     if (ready_) {
-        if (action_button(T("prepare.rebuild"), "play", false, 40.0f, can_start)) start_prepare(true);
+        if (action_button(T("prepare.rebuild"), "prepare", false, 38.0f, can_start)) start_prepare(true);
     } else {
-        if (action_button(T("prepare.start"), "play", true, 46.0f, can_start)) start_prepare(false);
+        if (action_button(T("prepare.start"), "play", true, 44.0f, can_start)) start_prepare(false);
     }
     ImGui::EndDisabled();
-    if (prep_active_) {
+
+    if (busy) {
         ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.045f, 0.035f, 0.028f, 0.78f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 5.0f));
+        ImGui::BeginChild("prepare_progress", ImVec2(0.0f, 0.0f),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened, 0);
         ImGui::TextColored(gold, "%s", T("prepare.running"));
         ImGui::ProgressBar(std::clamp(fraction, 0.0f, 1.0f), ImVec2(-1.0f, 0.0f));
-        if (!message.empty()) ImGui::TextUnformatted(message.c_str());
+        if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());
         if (!log.empty()) {
             std::string tail = log;
             if (tail.size() > 1200) tail = tail.substr(tail.size() - 1200);
             ImGui::Separator();
+            ImGui::PushStyleColor(ImGuiCol_Text, ash);
             ImGui::TextWrapped("%s", tail.c_str());
+            ImGui::PopStyleColor();
         }
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
     }
 }
 
 void Launcher::draw_settings() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
+
+    // Display: only the options that matter to players. Integer scaling and
+    // sharp pixels are fixed defaults and old launcher.json values stay valid.
+    ImGui::SeparatorText(T("settings.display"));
     if (ImGui::Checkbox(T("settings.fullscreen"), &cfg_.fullscreen)) store_config();
     if (ImGui::Checkbox("VSync", &cfg_.vsync)) store_config();
-    if (ImGui::Checkbox(T("settings.nearest"), &cfg_.nearest)) store_config();
-    ImGui::BeginDisabled(cfg_.aspect == "stretch");
-    if (ImGui::Checkbox(T("settings.integer"), &cfg_.integer_scale)) store_config();
-    ImGui::EndDisabled();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(T("settings.aspect"));
     const char* aspects[]{T("settings.native"), "4:3", T("settings.stretch")};
     int aspect = cfg_.aspect == "native" ? 0 : cfg_.aspect == "4:3" ? 1 : 2;
-    ImGui::SetNextItemWidth(148);
-    if (ImGui::Combo(T("settings.aspect"), &aspect, aspects, 3)) {
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo("##aspect", &aspect, aspects, 3)) {
         cfg_.aspect = aspect == 0 ? "native" : aspect == 1 ? "4:3" : "stretch";
         store_config();
     }
-    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::SeparatorText(T("settings.performance"));
+    ImGui::TextUnformatted(T("settings.speed"));
     int speed = cfg_.speed == 4 ? 1 : 0;
-    ImGui::SetNextItemWidth(100);
-    if (ImGui::Combo(T("settings.speed"), &speed, "2x\0" "4x\0")) {
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo("##speed", &speed, "2x\0" "4x\0")) {
         cfg_.speed = speed ? 4 : 2;
         store_config();
     }
     if (ImGui::Checkbox(T("settings.rewind"), &cfg_.rewind)) store_config();
     if (ImGui::Checkbox(T("settings.states"), &cfg_.states)) store_config();
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
     ImGui::TextWrapped("%s", T("settings.note"));
-    ImGui::Separator();
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::SeparatorText(T("settings.data"));
     ImGui::TextColored(gold, "%s", T("settings.data_dir"));
     ImGui::TextWrapped("%s", options_.data_dir.c_str());
     if (ImGui::Button(T("settings.open_folder"), ImVec2(-1.0f, 32.0f))) {
@@ -1667,21 +1767,21 @@ void Launcher::draw_controls() {
 }
 
 void Launcher::draw_language() {
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    ImGui::TextColored(gold, "%s", T("language.ui"));
-    ImGui::Separator();
+    ImGui::SeparatorText(T("language.ui"));
     for (const UiLocale& locale : ui_locales()) {
         const bool selected = cfg_.ui_language == locale.id;
-        if (ImGui::Selectable(locale.name, selected, 0, ImVec2(0.0f, 30.0f))) {
+        if (ImGui::Selectable(locale.name, selected, 0, ImVec2(0.0f, 32.0f))) {
             cfg_.ui_language = locale.id;
             store_config();
         }
     }
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
     ImGui::TextWrapped("%s", T("language.ui_note"));
+    ImGui::PopStyleColor();
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::TextColored(gold, "%s", T("language.game"));
-    ImGui::Separator();
+    ImGui::SeparatorText(T("language.game"));
     struct GameLocale {
         const char* id;
         const char* label_key;
@@ -1694,61 +1794,102 @@ void Launcher::draw_language() {
     for (const GameLocale& locale : kGameLocales) {
         const bool selected = cfg_.game_language == locale.id;
         char label[128];
-        std::snprintf(label, sizeof(label), "%s   (%s)", T(locale.label_key), locale.id);
-        if (ImGui::Selectable(label, selected, 0, ImVec2(0.0f, 30.0f))) {
+        std::snprintf(label, sizeof(label), "%s  ·  %s", T(locale.label_key), locale.id);
+        if (ImGui::Selectable(label, selected, 0, ImVec2(0.0f, 32.0f))) {
             cfg_.game_language = locale.id;
             store_config();
         }
     }
+    if (cfg_.game_language == "pt-BR") {
+        ImGui::PushStyleColor(ImGuiCol_Text, gold);
+        ImGui::TextWrapped("%s", T("language.ai_notice"));
+        ImGui::PopStyleColor();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
     ImGui::TextWrapped("%s", T("language.game_note"));
-}
-
-void Launcher::draw_chapters() {
-    const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    if (chapters_.empty()) ImGui::TextWrapped("%s", T("chapters.empty"));
-    for (const Chapter& chapter : chapters_) {
-        char label[256];
-        std::snprintf(label, sizeof(label), "%d. %s", chapter.index + 1, chapter.title.c_str());
-        if (chapter.unlocked) {
-            ImGui::BulletText("%s", label);
-        } else {
-            ImGui::TextDisabled("%s", label);
-        }
-    }
-    if (art_tex_[1] != nullptr) {
-        ImGui::Separator();
-        ImGui::TextColored(gold, "%s", T("chapters.art_caption"));
-        const float width = std::min(320.0f, ImGui::GetContentRegionAvail().x);
-        ImGui::Image(reinterpret_cast<ImTextureID>(art_tex_[1]), ImVec2(width, width * 224.0f / 320.0f));
-    }
+    ImGui::PopStyleColor();
 }
 
 void Launcher::draw_saves() {
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
-    for (const auto& p : previews_) {
-        ImGui::PushID(p.slot);
-        if (thumbs_[p.slot]) {
-            ImGui::Image(reinterpret_cast<ImTextureID>(thumbs_[p.slot]), ImVec2(120, 84));
-            ImGui::SameLine();
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
+    if (selected_slot_ < 1 || selected_slot_ > saves::slots) selected_slot_ = default_save_slot();
+
+    if (!notice_.empty()) ImGui::TextWrapped("%s", notice_.c_str());
+    if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
+
+    // Slot list on the left, preview and load action on the right. Widths are
+    // proportional so the right column stays readable in the 1040x720 window.
+    const float table_w = std::max(240.0f, ImGui::GetContentRegionAvail().x);
+    if (ImGui::BeginTable("saves_layout", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoBordersInBody)) {
+        ImGui::TableSetupColumn("slots", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("preview", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableNextColumn();
+        for (int slot = 1; slot <= saves::slots; ++slot) {
+            const bool has_preview = preview_for_slot(slot) != nullptr;
+            const char* kind = slot == 1 ? T("saves.auto") : T("saves.manual");
+            char label[128];
+            std::snprintf(label, sizeof(label), T("saves.slot_label"), slot, kind);
+            if (!has_preview) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.66f, 0.61f, 0.53f, 0.8f));
+            if (ImGui::Selectable((std::string(label) + "##slot").c_str(), slot == selected_slot_, 0,
+                                  ImVec2(0.0f, 27.0f))) {
+                selected_slot_ = slot;
+            }
+            if (!has_preview) ImGui::PopStyleColor();
         }
-        ImGui::BeginGroup();
-        ImGui::TextColored(gold, "%02d  %s%s", p.slot, p.slot == 1 ? "AUTO" : "Manual", p.previous ? " (backup)" : "");
-        ImGui::TextDisabled("#%u", p.frame);
-        if (ImGui::Button(T("menu.continue"))) resume_ = p.slot;
-        ImGui::EndGroup();
-        ImGui::PopID();
-        ImGui::Separator();
+
+        ImGui::TableNextColumn();
+        const saves::Preview* chosen = preview_for_slot(selected_slot_);
+        if (chosen != nullptr) {
+            const int slot = chosen->slot;
+            const float w = std::clamp(table_w * 0.36f, 96.0f, 200.0f);
+            const float h = w * 112.0f / 160.0f;
+            if (thumbs_[slot] != nullptr) {
+                ImGui::Image(reinterpret_cast<ImTextureID>(thumbs_[slot]), ImVec2(w, h));
+            } else {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), C(kObsidian));
+                ImGui::GetWindowDrawList()->AddRect(p, ImVec2(p.x + w, p.y + h), C(kBrass));
+                ImGui::Dummy(ImVec2(w, h));
+            }
+            char frame_line[96];
+            std::snprintf(frame_line, sizeof(frame_line), T("saves.frame"), static_cast<unsigned>(chosen->frame));
+            ImGui::TextDisabled("%s", frame_line);
+            const std::string stamp = format_local_time(chosen->modified);
+            if (!stamp.empty()) ImGui::TextDisabled("%s", stamp.c_str());
+            if (chosen->previous) {
+                ImGui::PushStyleColor(ImGuiCol_Text, gold);
+                ImGui::TextWrapped("%s", T("saves.recovered"));
+                ImGui::PopStyleColor();
+            }
+            ImGui::Spacing();
+            if (action_button(T("saves.load"), "play", true, 38.0f, true)) resume_ = slot;
+        } else {
+            ImGui::TextDisabled("%s", T("saves.empty_slot"));
+        }
+        ImGui::EndTable();
     }
-    if (saves_.empty() && previews_.empty()) {
+
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
+    ImGui::TextWrapped("%s", T("saves.note"));
+    ImGui::PopStyleColor();
+    if (previews_.empty()) {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, ash);
         ImGui::TextWrapped("%s", T("saves.empty"));
-    } else if (!saves_.empty()) {
+        ImGui::PopStyleColor();
+    }
+
+    ImGui::Spacing();
+    if (!saves_.empty()) {
+        ImGui::SeparatorText(T("saves.files_title"));
         for (const SaveFile& save : saves_) {
             ImGui::TextWrapped("%s", save.name.c_str());
-            ImGui::TextDisabled("%s   |   %s", format_byte_size(save.size, cfg_.ui_language).c_str(), save.modified.c_str());
+            ImGui::TextDisabled("%s   |   %s", format_byte_size(save.size, cfg_.ui_language).c_str(),
+                                save.modified.c_str());
         }
     }
-    ImGui::Spacing();
-    ImGui::TextWrapped("%s", T("saves.note"));
     if (ImGui::Button(T("saves.refresh"), ImVec2(-1.0f, 32.0f))) {
         refresh_slots_ = true;
     }
@@ -2043,6 +2184,51 @@ void Launcher::draw_music() {
     if (music_lib_.tracks.empty()) ImGui::TextWrapped("%s", T("music.empty"));
 }
 
+void Launcher::draw_about() {
+    const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
+    const ImVec4 ash(0.66f, 0.61f, 0.53f, 1.0f);
+    ImGui::TextWrapped("%s", T("about.tagline"));
+    ImGui::Spacing();
+
+    ImGui::SeparatorText(T("about.credits"));
+    ImGui::TextWrapped("%s", T("about.game"));
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", T("about.music"));
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", T("about.disclaimer"));
+    ImGui::Spacing();
+
+    ImGui::SeparatorText(T("about.shortcuts"));
+    const auto shortcut = [&](const char* keys, const char* key) {
+        const float column = std::max(150.0f, ImGui::CalcTextSize(keys).x + 28.0f);
+        ImGui::TextUnformatted(keys);
+        ImGui::SameLine(column);
+        ImGui::TextWrapped("%s", T(key));
+    };
+    shortcut("F2", "about.shortcut.rewind");
+    shortcut("F3", "about.shortcut.fast");
+    shortcut("F5 / F6", "about.shortcut.save");
+    shortcut("F9 / F10", "about.shortcut.load");
+    shortcut("Esc / Guide", "about.shortcut.quit");
+    ImGui::Spacing();
+
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
+    ImGui::TextWrapped("%s", T("about.tools"));
+    ImGui::PopStyleColor();
+    if (cfg_.ui_language == "pt-BR" || cfg_.game_language == "pt-BR") {
+        ImGui::PushStyleColor(ImGuiCol_Text, gold);
+        ImGui::TextWrapped("%s", T("language.ai_notice"));
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    if (ImGui::Button(T("about.github"), ImVec2(-1.0f, 32.0f))) {
+        SDL_OpenURL("https://github.com/akaboshi2234/wachenroeder-recomp");
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ash);
+    ImGui::TextWrapped("%s", T("about.github_hint"));
+    ImGui::PopStyleColor();
+}
+
 void Launcher::menu() {
     poll_prepare();
     ImGui_ImplSDLRenderer3_NewFrame();
@@ -2066,7 +2252,10 @@ void Launcher::menu() {
     // NavFlattened lets keyboard/gamepad navigation cross into the scrolling
     // child window (Dear ImGui 1.92 moved this from window to child flags).
     ImGui::BeginChild(shown, ImVec2(w, dim.y - top - 26.0f), ImGuiChildFlags_NavFlattened, 0);
-    if (page_ != last_page_) ImGui::SetScrollY(0.0f);
+    if (page_ != last_page_) {
+        ImGui::SetScrollY(0.0f);
+        pending_focus_ = true;
+    }
     const ImVec4 gold(0.94f, 0.78f, 0.53f, 1.0f);
     if (home && split <= 0.0f) {
         ImGui::PushFont(display_font_ != nullptr ? display_font_ : ImGui::GetFont(), dim.x < 600.0f ? 30.0f : 40.0f);
@@ -2076,9 +2265,16 @@ void Launcher::menu() {
         ImGui::Separator();
     }
     if (page_ != Page::Home) {
+        if (pending_focus_) {
+            ImGui::SetKeyboardFocusHere();
+            pending_focus_ = false;
+        }
         if (ImGui::Button(T("back"), ImVec2(96.0f, 32.0f))) set_page(Page::Home);
         ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
         ImGui::TextColored(gold, "%s", T(page_title_key(page_)));
+        ImGui::Spacing();
+        ImGui::Separator();
         ImGui::Spacing();
     }
     switch (page_) {
@@ -2087,9 +2283,9 @@ void Launcher::menu() {
         case Page::Settings: draw_settings(); break;
         case Page::Controls: draw_controls(); break;
         case Page::Language: draw_language(); break;
-        case Page::Chapters: draw_chapters(); break;
         case Page::Saves: draw_saves(); break;
         case Page::Music: draw_music(); break;
+        case Page::About: draw_about(); break;
     }
     ImGui::Spacing();
     ImGui::Separator();

@@ -8,7 +8,7 @@ A fan-made PC port of *Wachenröder* (Sega Saturn, 1998) for Windows and Linux. 
 
 **Windows**
 1. Download the ZIP and extract it to a short, writable folder.
-2. Open `WachRecomp` and click **Jogar** to pick your disc.
+2. Open `WachRecomp` and click **Preparar jogo** to pick your disc.
 3. Wait while it prepares the game locally, then play. First run needs the MSVC Build Tools (`cl.exe` or `clang-cl`) or Zig at `tools/zig/zig.exe`; `.chd` also needs `chdman`.
 
 **Linux**

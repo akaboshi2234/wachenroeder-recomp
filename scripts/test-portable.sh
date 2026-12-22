@@ -120,22 +120,73 @@ music_marker_before=$(stat -c %Y "$data/music/complete")
 grep -q '^progress 1 Music ready' "$work/music_cache.log"
 grep -q '"tracks_valid": 95' "$data/music/manifest.json" || { echo "Cached music recheck lost tracks" >&2; exit 1; }
 
-echo "== Launcher screenshot (headless)"
-if SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/launcher.png" \
-    --data "$data" --launcher-page home --headless >"$work/launcher.log" 2>&1; then
-    [ -s "$work/launcher.png" ] || { echo "Missing launcher screenshot PNG" >&2; exit 1; }
-    if [ -n "$launcher_png" ]; then
-        mkdir -p -- "$(dirname -- "$launcher_png")"
-        cp -- "$work/launcher.png" "$launcher_png"
-        echo "launcher screenshot: $launcher_png"
-    fi
-else
-    if grep -q "requires SDL3" "$work/launcher.log"; then
-        echo "launcher UI not built in this package (SDL3 absent); skipping launcher screenshot"
+echo "== Launcher screenshots (headless, every page)"
+launcher_ok=1
+for page in home prepare settings controls language saves music about; do
+    if SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/launcher-$page.png" \
+        --data "$data" --launcher-page "$page" --headless >"$work/launcher-$page.log" 2>&1; then
+        [ -s "$work/launcher-$page.png" ] || { echo "Missing launcher screenshot PNG for $page" >&2; exit 1; }
     else
-        cat "$work/launcher.log" >&2
+        if grep -q "requires SDL3" "$work/launcher-$page.log"; then
+            echo "launcher UI not built in this package (SDL3 absent); skipping launcher screenshots"
+            launcher_ok=0
+            break
+        fi
+        cat "$work/launcher-$page.log" >&2
         exit 1
     fi
+done
+if [ "$launcher_ok" = 1 ]; then
+    if [ -n "$launcher_png" ]; then
+        mkdir -p -- "$(dirname -- "$launcher_png")"
+        cp -- "$work/launcher-home.png" "$launcher_png"
+        echo "launcher screenshot: $launcher_png"
+    fi
+    echo "== Launcher keyboard/gamepad navigation smoke"
+    nav_data="$work/launcher-nav-data"
+    mkdir -p -- "$nav_data"
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/nav-home.png" \
+        --data "$nav_data" --launcher-page home --headless >"$work/nav-home.log" 2>&1 || {
+        cat "$work/nav-home.log" >&2
+        exit 1
+    }
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/nav-settings.png" \
+        --data "$nav_data" --launcher-page home --headless --launcher-press down,return >"$work/nav-kb.log" 2>&1 || {
+        cat "$work/nav-kb.log" >&2
+        exit 1
+    }
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/nav-settings-pad.png" \
+        --data "$nav_data" --launcher-page home --headless --launcher-press pad:down,pad:a >"$work/nav-pad.log" 2>&1 || {
+        cat "$work/nav-pad.log" >&2
+        exit 1
+    }
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/nav-prepare.png" \
+        --data "$nav_data" --launcher-page home --headless --launcher-press return >"$work/nav-prepare.log" 2>&1 || {
+        cat "$work/nav-prepare.log" >&2
+        exit 1
+    }
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$exe" --launcher-screenshot "$work/nav-back-return.png" \
+        --data "$nav_data" --launcher-page home --headless --launcher-press down,return,escape,return >"$work/nav-esc.log" 2>&1 || {
+        cat "$work/nav-esc.log" >&2
+        exit 1
+    }
+    cmp -s "$work/nav-settings.png" "$work/nav-home.png" && {
+        echo "keyboard navigation did not leave the home page" >&2
+        exit 1
+    }
+    cmp -s "$work/nav-settings-pad.png" "$work/nav-home.png" && {
+        echo "gamepad navigation did not leave the home page" >&2
+        exit 1
+    }
+    cmp -s "$work/nav-settings.png" "$work/nav-settings-pad.png" || {
+        echo "keyboard and gamepad navigation opened different pages" >&2
+        exit 1
+    }
+    cmp -s "$work/nav-back-return.png" "$work/nav-prepare.png" || {
+        echo "escape did not return to the home page with the primary action focused" >&2
+        exit 1
+    }
+    echo "launcher navigation: PASS"
 fi
 
 echo "== Comparing AOT trace against the interpreter baseline"

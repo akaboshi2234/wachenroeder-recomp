@@ -23,17 +23,18 @@ Allow about 1 GB of free space during the first setup. Your disc stays where you
 - **Launcher in the game's style**, with art taken from your own disc and a built-in music player.
 - **Save slots** with previews, automatic checkpoints and recovery.
 - **Rewind and fast-forward:** hold F2 to rewind and F3 to speed up (when enabled), plus keyboard and controller remapping.
-- **Languages:** localized launcher; the game runs in Japanese with an experimental Brazilian Portuguese draft (**Idioma → Idioma do jogo → pt-BR**; coverage is partial and unmatched text stays Japanese).
+- **Languages:** localized launcher; the game runs in Japanese or with the reviewed Brazilian Portuguese table (**Idioma → Idioma do jogo → pt-BR**; 2,854 entries; in-game coverage is partial and unmatched text or images stay Japanese).
 - **Automatic upgrades** of previously prepared data.
 
 ## What's not playable yet
 
-- **The full game** — you can leave the title screen and see the opening story scenes, but the campaign doesn't run to the end.
-- **Battles / tactical combat** — not playable yet.
-- **Some graphics and audio** — a few transitions show text partially revealed, and some sounds/music are missing or incomplete.
-- **Translation** — the pt-BR draft is partial; unmatched text stays in Japanese.
+- **The full campaign** — the opening scenes, party selection and the first battle map load and respond to input, but a complete campaign playthrough has not been verified.
+- **Battles** — the first battle's map, turn menu and attacks are reached; finishing a battle and returning to the story are not verified yet.
+- **Audio** — game audio is still silent in the runtime; the launcher's music player works.
+- **Some graphics and menus** — VDP2 color calculation, line windows and rotation are still approximate; some menu highlights do not show and a few scenes may show visual artifacts.
+- **Translation** — the pt-BR table is reviewed (2,854 entries) and dialogue/options are translated, but battle/selection screens and image text still stay Japanese or English.
 
-v0.1 is an early preview. Details in [playability limits](docs/m3-linux.md) and the [roadmap](docs/roadmap.md).
+v0.1 is an early preview. Details in [playability limits](docs/m3-linux.md), [parity audit](docs/WACHEN-PARITY.md) and the [roadmap](docs/roadmap.md).
 
 ## More
 

@@ -6,7 +6,7 @@ it at your own legally owned copy of *Wachenröder* (Sega Saturn, serial
 **GS-9183**), and it prepares everything locally on your machine.
 
 The package holds only the `WachRecomp` launcher/runtime, configuration,
-locale tables (including an experimental pt-BR draft), the runtime headers needed to compile recompiled
+locale tables (including the reviewed experimental pt-BR table), the runtime headers needed to compile recompiled
 blocks, and documentation. Disc images, extracted executables, generated C++
 blocks, compiled modules and saves always live in your private data directory
 and must never be redistributed.

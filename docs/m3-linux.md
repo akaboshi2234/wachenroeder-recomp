@@ -38,6 +38,29 @@ cache/m3_disc "$CUE"
 
 The test commands Play and Seek via the CD registers and checks three seconds of nonzero PCM and sector position for each of tracks 2–5. This is not a listening test. The transport handles one track at a time; cross-track ranges, finite repeats, single-BIN sheets and accurate CD timing are not implemented. SCSP mixes simple 8/16-bit PCM, forward loops, pitch, TL and pan once per video frame, monitoring effect-only inputs dry. Its unit test verifies PCM and IRQ bits; however the game runs in these replays still report `nonzero frames=0`: sample streaming/refill and DSP routing are incomplete, so do not treat the guest's SCSP output as audible yet. No full DSP, envelopes, FM, reverse loops or sample-accurate scheduling. `nonzero frames` counts mixed output buffers with at least one nonzero sample, not fidelity.
 
+## First battle (audit, local disc)
+
+A scripted replay reaches the first battle map with the user disc. The standard A/Start
+cadence in `tools/m3_replay.py` stops at the character-select screen (`SELECTED`,
+~47,600 frames): it needs Right + A + Start. From a local slot-2 save on that screen,
+`python3 tools/m3_battle.py --disc cache/track1.iso --saves saves --screenshot cache/battle.ppm`
+applies that route and passes when the machine leaves the static selection screen; the
+battle map is visible within 600 frames after the load.
+
+Evidence from the audit (frames, hashes and files in `docs/WACHEN-PARITY.md`):
+`PSELBG.PAC`/`PSEL.PAC` are read by ~47,600; after the route the mission-objective
+screen shows (`勝利条件 敵を全滅せよ` / `敗北条件 ルジアンの死亡`) and the map loads
+(`RAND00.PAC`, `MM01.PS`, `PP01/02/05`, `ZP07/ZP20`, `BG03ALL.PS`, `SPRTEX.PS`) by
+~53,600. The map shows units, cursor and AP/HP; B closes the system menu, C confirms the
+selected item, Down/Up move it and X opens status. The default item (`ターン終了`) ran
+the enemy turn and showed damage 18; Down Down C opens `ターン情報` (turn 1, clear,
+20 °C, victory/defeat conditions). Winning the battle, returning to the story and the
+in-game save menu are still unverified; audio remains `nonzero frames=0`.
+
 ## Limits of the evidence
 
-The replay demonstrates interactive title exit and distinct story scenes, not a complete playthrough or tactical combat. Some transitions show partially revealed text. Rotation, line windows and color calculation remain incomplete. No BIOS, screenshots, game data or save files belong in the commit.
+The replay demonstrates interactive title exit, distinct story scenes and entry into the
+first battle map, not a complete playthrough. Some transitions show partially revealed
+text; the battle-menu selection highlight did not appear in captures even though the
+state and CRAM changed. Rotation, line windows and color calculation remain incomplete.
+No BIOS, screenshots, game data or save files belong in the commit.

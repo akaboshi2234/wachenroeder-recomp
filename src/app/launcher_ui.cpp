@@ -122,6 +122,7 @@ private:
     Page last_page_ = Page::Home;
     bool ready_ = false;
     bool has_saves_ = false;
+    StringTableStatus ptbr_status_;
     std::string notice_;
     std::string error_;
     std::vector<SaveFile> saves_;
@@ -179,6 +180,7 @@ private:
 
     // ---- helpers ----------------------------------------------------------
     const char* T(const char* key) const { return tr(cfg_.ui_language, key); }
+    std::string pt_status_text(bool compact = false) const;
     void set_page(Page next);
 
     bool init_window();
@@ -253,6 +255,19 @@ void Launcher::set_page(Page next) {
 }
 
 void Launcher::store_config() { (void)save_config(launcher_config_path(options_.data_dir), cfg_); }
+
+std::string Launcher::pt_status_text(bool compact) const {
+    if (!ptbr_status_.found || ptbr_status_.total <= 0) return {};
+    char line[192];
+    if (compact) {
+        std::snprintf(line, sizeof(line), T("home.pt_status"), ptbr_status_.approved_percent(),
+                      ptbr_status_.approved, ptbr_status_.total);
+    } else {
+        std::snprintf(line, sizeof(line), T("language.pt_status"), ptbr_status_.approved, ptbr_status_.total,
+                      ptbr_status_.approved_percent());
+    }
+    return line;
+}
 
 // ---- init -----------------------------------------------------------------
 bool Launcher::init_window() {
@@ -380,6 +395,12 @@ bool Launcher::init() {
     screenshot_mode_ = !options_.screenshot_path.empty();
     if (!init_window()) return false;
     (void)load_config(launcher_config_path(options_.data_dir), cfg_, nullptr);
+    // Read the shipped pt-BR table (package strings/ next to the executable,
+    // cwd when running from the repo checkout, or the data folder) so the
+    // Language/About/Home pages show the real approval counts.
+    ptbr_status_ = find_string_table({fs::executable_directory(), fs::current_directory(), options_.data_dir,
+                                      fs::parent_directory(options_.data_dir)},
+                                     "pt-BR");
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -1520,6 +1541,14 @@ void Launcher::draw_home() {
         ImGui::TextColored(blue, "%s", T(prep_active_ ? "status.preparing" : "status.unprepared"));
         ImGui::TextWrapped("%s", T("home.lead"));
     }
+    if (cfg_.game_language == "pt-BR") {
+        const std::string status_line = pt_status_text(true);
+        if (!status_line.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(gold, "%s", status_line.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
     if (prep_active_) {
         // Progress line for the home card; details stay on the prepare page.
         float fraction = 0.0f;
@@ -1722,14 +1751,7 @@ void Launcher::draw_controls() {
         cfg_.pads = platform::default_pads;
         store_config();
     }
-    auto pad_name = [](int code) -> const char* {
-        if (code == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) return "LB";
-        if (code == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) return "RB";
-        if (code == platform::left_trigger) return "LT";
-        if (code == platform::right_trigger) return "RT";
-        const char* name = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(code));
-        return name ? name : "?";
-    };
+    auto pad_name = [this](int code) -> std::string { return gamepad_binding_label(code, cfg_.ui_language); };
     if (ImGui::BeginTable("mapping", 3, ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Saturn", ImGuiTableColumnFlags_WidthFixed, 60);
         ImGui::TableSetupColumn(T("controls.column.keyboard"));
@@ -1746,10 +1768,12 @@ void Launcher::draw_controls() {
             if (ImGui::Button((label + "###key").c_str(), ImVec2(-1, 0))) capture_key_ = row;
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-1);
-            if (ImGui::BeginCombo("##button", pad_name(cfg_.pads[i]))) {
+            const std::string pad_label = pad_name(cfg_.pads[i]);
+            if (ImGui::BeginCombo("##button", pad_label.c_str())) {
                 capture_key_ = -1;
                 for (int id = platform::right_trigger; id < SDL_GAMEPAD_BUTTON_COUNT; ++id) {
-                    if (ImGui::Selectable(pad_name(id), cfg_.pads[i] == id)) {
+                    const std::string option = pad_name(id);
+                    if (ImGui::Selectable((option + "##pad-" + std::to_string(id)).c_str(), cfg_.pads[i] == id)) {
                         platform::assign(cfg_.pads, i, id);
                         store_config();
                     }
@@ -1803,10 +1827,13 @@ void Launcher::draw_language() {
     if (cfg_.game_language == "pt-BR") {
         ImGui::PushStyleColor(ImGuiCol_Text, gold);
         ImGui::TextWrapped("%s", T("language.ai_notice"));
+        const std::string status_line = pt_status_text();
+        if (!status_line.empty()) ImGui::TextWrapped("%s", status_line.c_str());
         ImGui::PopStyleColor();
     }
     ImGui::PushStyleColor(ImGuiCol_Text, ash);
     ImGui::TextWrapped("%s", T("language.game_note"));
+    ImGui::TextWrapped("%s", T("language.shared_save"));
     ImGui::PopStyleColor();
 }
 
@@ -1979,6 +2006,13 @@ void Launcher::draw_music() {
     }
 
     // ---- now playing / controls --------------------------------------------
+    // Empty/missing library: one empty-state line after the extraction panel
+    // (no blank playlist box and no repeated message).
+    if (music_lib_.tracks.empty()) {
+        ImGui::Spacing();
+        ImGui::TextWrapped("%s", T("music.empty"));
+        return;
+    }
     const music::Track* track = selected_music_track();
     if (track != nullptr) {
         if (music_lib_.usable) ImGui::Spacing();
@@ -2181,7 +2215,6 @@ void Launcher::draw_music() {
     }
     ImGui::EndChild();
     ImGui::PopStyleVar();
-    if (music_lib_.tracks.empty()) ImGui::TextWrapped("%s", T("music.empty"));
 }
 
 void Launcher::draw_about() {
@@ -2218,6 +2251,10 @@ void Launcher::draw_about() {
     if (cfg_.ui_language == "pt-BR" || cfg_.game_language == "pt-BR") {
         ImGui::PushStyleColor(ImGuiCol_Text, gold);
         ImGui::TextWrapped("%s", T("language.ai_notice"));
+        if (cfg_.game_language == "pt-BR") {
+            const std::string status_line = pt_status_text();
+            if (!status_line.empty()) ImGui::TextWrapped("%s", status_line.c_str());
+        }
         ImGui::PopStyleColor();
     }
     ImGui::Spacing();

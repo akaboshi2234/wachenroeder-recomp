@@ -180,6 +180,27 @@ struct BindingRow {
 std::span<const BindingRow> launcher_bindings();
 std::span<const BindingRow> game_bindings();
 
+// Display name for a stored gamepad binding code: the analog triggers
+// (-1 left, -2 right) and standard SDL gamepad button ids (A/B/X/Y, D-pad,
+// shoulders, Start/Back/Guide, sticks, paddles). Keeps the controls page
+// readable instead of showing raw SDL names such as "dpup".
+std::string gamepad_binding_label(int code, const std::string& locale = "pt-BR");
+
+// Status of a shipped string table (strings/<locale>.json, schema
+// wach.stringtable/1). The launcher reads it to show the real translation
+// state (e.g. 2854 of 2854 pt-BR entries approved) instead of a stale text.
+struct StringTableStatus {
+    bool found = false;
+    int total = 0;
+    int approved = 0;
+    int translated = 0;  // entries with a non-empty target_pt_br
+    std::string path;
+    int approved_percent() const;
+};
+StringTableStatus inspect_string_table(const std::string& path);
+// Looks for <dir>/strings/<locale>.json in each directory (in order).
+StringTableStatus find_string_table(const std::vector<std::string>& dirs, const std::string& locale);
+
 // Formats a byte count for the saves list ("32,0 KB" in pt-BR, "32.0 KB" in en).
 std::string format_byte_size(u64 bytes, const std::string& locale);
 

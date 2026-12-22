@@ -108,6 +108,7 @@ void test_translations() {
                                 "saves.auto", "saves.manual", "saves.empty_slot", "saves.load",
                                 "saves.recovered", "saves.frame", "saves.slot_label", "saves.files_title", "saves.note",
                                 "saves.empty", "saves.refresh", "language.ui", "language.game", "language.ai_notice",
+                                "language.pt_status", "language.shared_save", "pad.button", "home.pt_status",
                                 "controls.note", "about.title", "about.tagline", "about.credits", "about.game",
                                 "about.music", "about.disclaimer", "about.tools", "about.shortcuts",
                                 "about.shortcut.rewind", "about.shortcut.fast", "about.shortcut.save",
@@ -148,6 +149,15 @@ void test_translations() {
     }
     CHECK_EQ(std::string(tr("fr-FR", "menu.play")), std::string("Play"));  // unknown -> en-US
     CHECK_EQ(std::string(tr("pt-BR", "no.such.key")), std::string("no.such.key"));
+    for (const UiLocale& locale : ui_locales()) {
+        char status[192];
+        std::snprintf(status, sizeof(status), tr(locale.id, "language.pt_status"), 2854, 2854, 100);
+        CHECK(std::strstr(status, "2854") != nullptr && std::strstr(status, "100%") != nullptr);
+        std::snprintf(status, sizeof(status), tr(locale.id, "home.pt_status"), 100, 2854, 2854);
+        CHECK(std::strstr(status, "2854") != nullptr && std::strstr(status, "100%") != nullptr);
+        std::snprintf(status, sizeof(status), tr(locale.id, "pad.button"), 7);
+        CHECK(std::strstr(status, "7") != nullptr);
+    }
 
     const auto launcher_rows = launcher_bindings();
     CHECK(launcher_rows.size() >= 3);
@@ -281,6 +291,72 @@ void test_config() {
     CHECK(!load_config(path, broken, &error));
     CHECK_EQ(broken.ui_language, std::string("pt-BR"));
     CHECK(!error.empty());
+    std::error_code ec;
+    std::filesystem::remove_all(fs::path_from_utf8(root), ec);
+}
+
+void test_gamepad_labels() {
+    CHECK_EQ(gamepad_binding_label(-2), std::string("RT"));
+    CHECK_EQ(gamepad_binding_label(-1), std::string("LT"));
+    CHECK_EQ(gamepad_binding_label(0), std::string("A"));
+    CHECK_EQ(gamepad_binding_label(1), std::string("B"));
+    CHECK_EQ(gamepad_binding_label(6), std::string("Start"));
+    CHECK_EQ(gamepad_binding_label(9), std::string("LB"));
+    CHECK_EQ(gamepad_binding_label(10), std::string("RB"));
+    CHECK_EQ(gamepad_binding_label(11), std::string("D-pad ↑"));
+    CHECK_EQ(gamepad_binding_label(14), std::string("D-pad →"));
+    CHECK_EQ(gamepad_binding_label(200, "en-US"), std::string("Button 200"));
+    CHECK_EQ(gamepad_binding_label(200, "pt-BR"), std::string("Botão 200"));
+    CHECK_EQ(gamepad_binding_label(200, "ja-JP"), std::string("ボタン 200"));
+    // The default bindings must never display raw SDL identifiers ("dpup", "a").
+    for (const int code : wach::platform::default_pads) {
+        const std::string label = gamepad_binding_label(code);
+        CHECK(!label.empty());
+        CHECK(label != "dpup" && label != "dpdown" && label != "dpleft" && label != "dpright");
+        CHECK(label != "a" && label != "b" && label != "x" && label != "y");
+    }
+}
+
+void test_string_table_status() {
+    const std::string root = scratch();
+    const std::string strings_dir = fs::resolve_path(root, "strings");
+    std::string error;
+    CHECK(fs::ensure_directory(strings_dir, &error));
+    const std::string table =
+        "{\"schema\":\"wach.stringtable/1\",\"locale\":\"pt-BR\",\"entries\":["
+        "{\"id\":\"a\",\"status\":\"approved\",\"target_pt_br\":\"Olá\"},"
+        "{\"id\":\"b\",\"status\":\"approved\",\"target_pt_br\":\"\"},"
+        "{\"id\":\"c\",\"status\":\"draft\",\"target_pt_br\":\"Rascunho\"},"
+        "{\"id\":\"d\",\"status\":\"skip\",\"target_pt_br\":null}]}";
+    const std::string path = fs::resolve_path(strings_dir, "pt-BR.json");
+    CHECK(fs::write_text_file(path, table, &error));
+    const StringTableStatus status = inspect_string_table(path);
+    CHECK(status.found);
+    CHECK_EQ(status.total, 4);
+    CHECK_EQ(status.approved, 2);
+    CHECK_EQ(status.translated, 2);
+    CHECK_EQ(status.approved_percent(), 50);
+    CHECK_EQ(status.path, path);
+
+    const StringTableStatus found = find_string_table({fs::resolve_path(root, "missing"), root}, "pt-BR");
+    CHECK(found.found);
+    CHECK_EQ(found.path, path);
+    CHECK(!find_string_table({root}, "en-US").found);
+    CHECK(!find_string_table({root}, "").found);
+    CHECK(!inspect_string_table(fs::resolve_path(root, "nope.json")).found);
+    CHECK(fs::write_text_file(fs::resolve_path(strings_dir, "ja-JP.json"), "{broken", &error));
+    CHECK(!inspect_string_table(fs::resolve_path(strings_dir, "ja-JP.json")).found);
+
+    // The reviewed table shipped beside the package strings folder.
+#ifdef WACH_TEST_SOURCE_DIR
+    const StringTableStatus shipped =
+        inspect_string_table(fs::resolve_path(WACH_TEST_SOURCE_DIR, "strings/pt-BR.json"));
+    CHECK(shipped.found);
+    CHECK_EQ(shipped.total, 2854);
+    CHECK_EQ(shipped.approved, 2854);
+    CHECK_EQ(shipped.translated, 2854);
+    CHECK_EQ(shipped.approved_percent(), 100);
+#endif
     std::error_code ec;
     std::filesystem::remove_all(fs::path_from_utf8(root), ec);
 }
@@ -758,6 +834,8 @@ int main() {
     test_menu_and_pages();
     test_translations();
     test_config();
+    test_gamepad_labels();
+    test_string_table_status();
     test_ppm();
     test_png();
     test_art_slots();

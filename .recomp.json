@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Wachenröder",
+  "wikidata": "Q2712635",
+  "system": "Saturn",
+  "type": "recomp",
+  "original": {
+    "region": "Japan",
+    "revision": "V1.005",
+    "serial": "GS-9183"
+  },
+  "project": "Wachenröder Recomp",
+  "status": "in-progress",
+  "targets": [
+    "Windows",
+    "Linux"
+  ],
+  "approach": "Static SH-2 recompilation with an interpreter fallback, built locally from the player's own disc.",
+  "maintainers": [
+    {
+      "name": "akaboshi2234",
+      "link": "https://github.com/akaboshi2234"
+    }
+  ],
+  "tags": [
+    "saturn",
+    "srpg"
+  ],
+  "notes": "Windows and Linux preview (v0.1): launcher, save slots, rewind/fast-forward and launcher localization work; full campaign, battle completion, in-game audio and some VDP2 effects are still in progress."
+}

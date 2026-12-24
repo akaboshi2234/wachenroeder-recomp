@@ -3,12 +3,18 @@
 // M1 brings up the 68EC000 sound CPU bootstrap: the register window is mirrored
 // from the SH-2 side, the sound RAM (512 KiB) is owned by the Bus, MIDI status
 // and the three SCSP timers are modelled so SOUND.HED can initialise and talk
-// to the main program through its sound RAM command queue. Basic PCM slots
-// are mixed per frame; DSP effects, envelopes and DMAC are not modelled.
+// to the main program through its sound RAM command queue.
+//
+// The dry PCM path is modelled per slot following the SCSP User's Manual:
+// KYONB/KYONEX key on/off, PCM8B 8/16-bit samples, SA/LSA/LEA, OCT/FNS pitch,
+// loop modes, TL/DISDL/DIPAN and MVOL. Envelopes (ADSR), FM, LFO, the DSP
+// microprogram and SCSP DMA are not modelled yet. Until the DSP exists, slots
+// that only feed the DSP mix stack (DISDL=0, IMXL>0) are monitored dry so the
+// game's PCM is audible through the dry mixer.
 #pragma once
 
-#include <functional>
 #include <array>
+#include <functional>
 #include <span>
 
 #include "runtime/device.hpp"
@@ -56,17 +62,23 @@ private:
     void write_reg_word(u32 offset, u16 value);
     void write_reg_byte(u32 offset, u8 value);
 
+    void execute_key_on();
     void sound_interrupt(u32 id);
     void main_interrupt(u32 id);
     void refresh_irq();
     void tick_timer(u32& count, u8 step, u32 threshold, u32 bit, u32 samples);
 
     RegisterFile regs_{addr::SCSP_REG_BYTES};
-    struct Voice { bool keyed = false; double phase = 0; };
+    struct Voice {
+        bool keyed = false;    // key-on executed and the slot is still sounding
+        bool ended = false;    // loop-off sample reached LEA; needs key-off to restart
+        bool backward = false; // reverse / alternating loop direction
+        double phase = 0.0;    // fractional sample position from SA
+    };
     std::array<Voice, 32> voices_{};
     std::span<u8> sound_ram_;
 
-    // Control registers (offset 0x400..0x43F on both buses).
+    // Control registers (offset 0x400..0x42F on both buses).
     u16 scieb_ = 0;
     u16 scipd_ = 0;
     u16 mcieb_ = 0;

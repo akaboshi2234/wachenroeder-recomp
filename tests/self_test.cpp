@@ -821,36 +821,194 @@ void test_burst_count() {
     CHECK_EQ(cpu.onchip().dar0, dst + 16);
 }
 
-void test_slot() {
+void put_pcm16(std::vector<wach::u8>& ram, wach::u32 address, std::int16_t value) {
+    using namespace wach;
+    const u16 word = static_cast<u16>(value);
+    ram[address] = static_cast<u8>((word >> 8) & 0xFFu);
+    ram[address + 1] = static_cast<u8>(word & 0xFFu);
+}
+
+void test_scsp_slot_pcm8() {
     using namespace wach;
     Scsp chip;
     chip.reset();
-    std::vector<u8> wave(0x80000);
-    wave[0] = 0x40; wave[1] = 0xc0;
+    std::vector<u8> wave(0x80000, 0);
+    wave[0x100] = 0x40;  // +64  -> +16384
+    wave[0x101] = 0xC0;  // -64  -> -16384
+    wave[0x102] = 0x7F;  // +127 -> +32512
+    wave[0x103] = 0x80;  // -128 -> -32768
     chip.bind_memory(wave);
-    chip.write_m68k16(0x400, 15);
-    chip.write_m68k16(6, 2);
-    chip.write_m68k16(0x10, 0x4000);
-    chip.write_m68k16(0x16, 0xe000);
-    chip.write_m68k16(0, 0x1810);
-    CHECK_EQ(chip.read_m68k16(0), 0x810u);
-    std::int16_t pcm[6]{};
+    chip.write_m68k16(0x400, 0x020F);  // MEM4MB + MVOL=15 (0 dB)
+    CHECK_EQ(chip.read_m68k16(0x400), 0x020Fu);
+    chip.write_m68k16(0x02, 0x0100);   // SA[15:0]
+    chip.write_m68k16(0x04, 0x0000);   // LSA = 0 samples
+    chip.write_m68k16(0x06, 0x0004);   // LEA = 4 samples, loop off
+    chip.write_m68k16(0x0C, 0x0000);   // TL = 0 dB
+    chip.write_m68k16(0x10, 0x0000);   // OCT=0, FNS=0 -> 1x
+    chip.write_m68k16(0x16, 0xE000);   // DISDL=7 (0 dB), DIPAN=0x00 centre
+
+    // KYONB alone only arms the slot; KYONEX is what starts it.
+    chip.write_m68k16(0x00, 0x0810);   // KYONB=1, PCM8B=1, SA[19:16]=0
+    CHECK_EQ(chip.read_m68k16(0x00), 0x0810u);
+    std::int16_t silent[4] = {};
+    chip.render(silent, 44100, 2);
+    CHECK_EQ(silent[0], 0);
+    CHECK_EQ(silent[2], 0);
+
+    chip.write_m68k16(0x00, 0x1810);   // KYONB=1 + KYONEX=1
+    CHECK_EQ(chip.read_m68k16(0x00), 0x0810u);  // KYONEX reads back 0
+    std::int16_t pcm[12] = {};
     chip.render(pcm, 44100, 2);
-    CHECK_EQ(pcm[0], 16384);
-    CHECK_EQ(pcm[1], 0);
-    CHECK_EQ(pcm[2], -16384);
-    CHECK_EQ(pcm[3], 0);
-    CHECK_EQ(pcm[4], 0);
-    CHECK_EQ(pcm[5], 0);
-    // The driver also uses effect-only slots. Check the dry monitor fallback.
-    chip.write_m68k16(0x14, 0x0007);
-    chip.write_m68k16(0x16, 0x1f00);
-    chip.write_m68k16(0, 0x1810);
+    // PCM8, 1x pitch, centre pan, full level, loop off after 4 samples.
+    const std::int16_t expected[5] = {16384, -16384, 32512, -32768, 0};
+    for (u32 i = 0; i < 5; ++i) {
+        CHECK_EQ(pcm[i * 2u], expected[i]);
+        CHECK_EQ(pcm[i * 2u + 1u], expected[i]);
+    }
+}
+
+void test_scsp_slot_pcm16_pan_mvol() {
+    using namespace wach;
+    Scsp chip;
+    chip.reset();
+    std::vector<u8> wave(0x80000, 0);
+    put_pcm16(wave, 0x300, 4096);
+    put_pcm16(wave, 0x302, -4096);
+    put_pcm16(wave, 0x304, 32767);
+    put_pcm16(wave, 0x306, -32768);
+    chip.bind_memory(wave);
+    chip.write_m68k16(0x400, 0x020F);  // MVOL=15
+
+    // Slot 1 (0x20): 16-bit, hard right (DIPAN=0x0F), loop off after 4 samples.
+    chip.write_m68k16(0x20 + 0x02, 0x0300);
+    chip.write_m68k16(0x20 + 0x06, 0x0004);
+    chip.write_m68k16(0x20 + 0x16, 0xEF00);  // DISDL=7, DIPAN=0x0F
+    chip.write_m68k16(0x20 + 0x00, 0x1800);  // KYONB + KYONEX
+    std::int16_t pcm[10] = {};
     chip.render(pcm, 44100, 2);
-    CHECK(pcm[0] == 0 || pcm[0] == 16384);
-    CHECK_EQ(pcm[1], 16384);
+    const std::int16_t samples[4] = {4096, -4096, 32767, -32768};
+    for (u32 i = 0; i < 5; ++i) {
+        CHECK_EQ(pcm[i * 2u], 0);
+        CHECK_EQ(pcm[i * 2u + 1u], i < 4u ? samples[i] : std::int16_t(0));
+    }
+
+    // Slot 2 (0x40): hard left (DIPAN=0x1F). MVOL=0 silences the DAC output
+    // but the voice keeps advancing; restoring MVOL resumes at sample 2.
+    chip.write_m68k16(0x40 + 0x02, 0x0300);
+    chip.write_m68k16(0x40 + 0x06, 0x0004);
+    chip.write_m68k16(0x40 + 0x16, 0xFF00);  // DISDL=7, DIPAN=0x1F
+    chip.write_m68k16(0x40 + 0x00, 0x1800);  // KYONB + KYONEX
+    chip.write_m68k16(0x400, 0x0200);        // MVOL=0
+    std::int16_t muted[4] = {7, 7, 7, 7};
+    chip.render(muted, 44100, 2);
+    for (std::int16_t v : muted) CHECK_EQ(v, 0);
+    chip.write_m68k16(0x400, 0x020F);        // MVOL=15 again
+    std::int16_t resumed[8] = {};
+    chip.render(resumed, 44100, 2);
+    CHECK_EQ(resumed[0], 32767);
+    CHECK_EQ(resumed[1], 0);
+    CHECK_EQ(resumed[2], -32768);
+    CHECK_EQ(resumed[3], 0);
+    for (u32 i = 4; i < 8; ++i) CHECK_EQ(resumed[i], 0);
+
+    // DISDL=6 is -6 dB; the sample is attenuated accordingly.
+    chip.write_m68k16(0x40 + 0x00, 0x1000);  // KYONB=0 + KYONEX (key off clears ended)
+    chip.write_m68k16(0x40 + 0x16, (6u << 13) | (0x1F00u));  // DIPAN=0x1F too
+    chip.write_m68k16(0x40 + 0x00, 0x1800);
+    std::int16_t atten[2] = {};
+    chip.render(atten, 44100, 2);
+    const auto expected = static_cast<std::int16_t>(
+        std::lround(4096.0 * std::pow(10.0, -6.0 / 20.0)));
+    CHECK(std::abs(static_cast<int>(atten[0]) - static_cast<int>(expected)) <= 1);
+    CHECK_EQ(atten[1], 0);
+}
+
+void test_scsp_slot_loop_pitch() {
+    using namespace wach;
+    Scsp chip;
+    chip.reset();
+    std::vector<u8> wave(0x80000, 0);
+    const std::int16_t ramp[6] = {1000, 2000, 3000, 4000, 5000, 6000};
+    for (u32 i = 0; i < 6u; ++i) put_pcm16(wave, 0x400 + i * 2u, ramp[i]);
+    for (u32 i = 0; i < 8u; ++i) put_pcm16(wave, 0x480 + i * 2u, (i & 1u) ? 1000 : 0);
+    chip.bind_memory(wave);
+    chip.write_m68k16(0x400, 0x020F);  // MVOL=15
+
+    // Slot 3 (0x60): normal loop LSA=1, LEA=4.
+    chip.write_m68k16(0x60 + 0x02, 0x0400);
+    chip.write_m68k16(0x60 + 0x04, 0x0001);
+    chip.write_m68k16(0x60 + 0x06, 0x0004);
+    chip.write_m68k16(0x60 + 0x16, 0xE000);
+    chip.write_m68k16(0x60 + 0x00, 0x1820);  // KYONB + KYONEX + LPCTL=1
+    std::int16_t looped[16] = {};
+    chip.render(looped, 44100, 2);
+    const std::int16_t loop_expected[8] = {1000, 2000, 3000, 4000, 2000, 3000, 4000, 2000};
+    for (u32 i = 0; i < 8u; ++i) {
+        CHECK_EQ(looped[i * 2u], loop_expected[i]);
+        CHECK_EQ(looped[i * 2u + 1u], loop_expected[i]);
+    }
+    // Key off stops a looping slot immediately (no EG release yet).
+    chip.write_m68k16(0x60 + 0x00, 0x1020);  // KYONB=0 + KYONEX
+    std::int16_t off[4] = {};
+    chip.render(off, 44100, 2);
+    for (std::int16_t v : off) CHECK_EQ(v, 0);
+
+    // Slot 4 (0x80): OCT=1 doubles the read speed: 1000, 3000, 5000 then end.
+    chip.write_m68k16(0x80 + 0x02, 0x0400);
+    chip.write_m68k16(0x80 + 0x06, 0x0006);
+    chip.write_m68k16(0x80 + 0x10, 0x0800);  // OCT=1, FNS=0
+    chip.write_m68k16(0x80 + 0x16, 0xE000);
+    chip.write_m68k16(0x80 + 0x00, 0x1800);
+    std::int16_t octave[8] = {};
+    chip.render(octave, 44100, 2);
+    CHECK_EQ(octave[0], 1000);
+    CHECK_EQ(octave[1], 1000);
+    CHECK_EQ(octave[2], 3000);
+    CHECK_EQ(octave[3], 3000);
+    CHECK_EQ(octave[4], 5000);
+    CHECK_EQ(octave[5], 5000);
+    CHECK_EQ(octave[6], 0);
+    CHECK_EQ(octave[7], 0);
+
+    // Slot 5 (0xA0): FNS=512 gives a 1.5x step with linear interpolation.
+    chip.write_m68k16(0xA0 + 0x02, 0x0480);
+    chip.write_m68k16(0xA0 + 0x06, 0x0008);
+    chip.write_m68k16(0xA0 + 0x10, 0x0200);  // OCT=0, FNS=512
+    chip.write_m68k16(0xA0 + 0x16, 0xE000);
+    chip.write_m68k16(0xA0 + 0x00, 0x1800);
+    std::int16_t interp[14] = {};
+    chip.render(interp, 44100, 2);
+    const std::int16_t interp_expected[7] = {0, 500, 1000, 500, 0, 500, 0};
+    for (u32 i = 0; i < 7u; ++i) {
+        CHECK_EQ(interp[i * 2u], interp_expected[i]);
+        CHECK_EQ(interp[i * 2u + 1u], interp_expected[i]);
+    }
+}
+
+void test_scsp_register_decode() {
+    using namespace wach;
+    Scsp chip;
+    chip.reset();
+    std::vector<u8> wave(0x80000, 0);
+    chip.bind_memory(wave);
+    chip.write_m68k16(0x400, 0x020F);  // MEM4MB + MVOL=15
+    // DSP-area writes used to alias the common control block through offset&0x3F:
+    // 0x800 cleared MVOL, 0x818 reloaded timer A and 0x820 raised a CPU IRQ.
+    chip.write_m68k16(0x800, 0x0000);
+    chip.write_m68k16(0x818, 0xFFFF);
+    chip.write_m68k16(0x820, 0x0020);
+    chip.write_m68k16(0x840, 0x0000);
+    chip.write_m68k16(0xEC0, 0x0000);
+    CHECK_EQ(chip.read_m68k16(0x400), 0x020Fu);
+    CHECK_EQ(chip.read_m68k16(0x418), 0u);
+    CHECK_EQ(chip.read_m68k16(0x420), 0u);
+    CHECK_EQ(chip.sound_irq_level(), 0);
+    chip.write_m68k16(0x804, 0x1234);
+    CHECK_EQ(chip.read_m68k16(0x804), 0x1234u);
+
+    // Timer A interrupt path still works inside the real control block.
     chip.write_m68k16(0x426, 0x40);
-    chip.write_m68k16(0x41e, 0x40);
+    chip.write_m68k16(0x41E, 0x40);
     chip.write_m68k16(0x418, 254);
     chip.tick_samples(2);
     CHECK_EQ(chip.sound_irq_level(), 2);
@@ -1147,7 +1305,10 @@ int main() {
     test_bus_system();
     test_bios_backup();
     test_save_roundtrip();
-    test_slot();
+    test_scsp_slot_pcm8();
+    test_scsp_slot_pcm16_pan_mvol();
+    test_scsp_slot_loop_pitch();
+    test_scsp_register_decode();
     test_burst_count();
     test_sound_irq_register_save();
     test_video_audio();

@@ -97,7 +97,7 @@ class StateArchive {
     void sound(Scsp& a, Cdda& d) {
         fixed(a.regs_.bytes_);
         for (auto& v : a.voices_)
-            fields(v.keyed, v.phase);
+            fields(v.keyed, v.ended, v.backward, v.phase);
         fields(a.scieb_, a.scipd_, a.mcieb_, a.mcipd_, a.scilv0_, a.scilv1_, a.scilv2_, a.mem4b_, a.mvol_,
                a.timacnt_, a.timbcnt_, a.timccnt_, a.timasd_, a.timbsd_, a.timcsd_, a.midflag_, a.sound_irq_level_,
                a.sample_accum_);

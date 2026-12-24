@@ -36,7 +36,7 @@ c++ -std=c++20 -Isrc tests/m3_disc.cpp build/linux-release/libwach_core.a -o cac
 cache/m3_disc "$CUE"
 ```
 
-The test commands Play and Seek via the CD registers and checks three seconds of nonzero PCM and sector position for each of tracks 2–5. This is not a listening test. The transport handles one track at a time; cross-track ranges, finite repeats, single-BIN sheets and accurate CD timing are not implemented. SCSP mixes simple 8/16-bit PCM, forward loops, pitch, TL and pan once per video frame, monitoring effect-only inputs dry. Its unit test verifies PCM and IRQ bits; however the game runs in these replays still report `nonzero frames=0`: sample streaming/refill and DSP routing are incomplete, so do not treat the guest's SCSP output as audible yet. No full DSP, envelopes, FM, reverse loops or sample-accurate scheduling. `nonzero frames` counts mixed output buffers with at least one nonzero sample, not fidelity.
+The test commands Play and Seek via the CD registers and checks three seconds of nonzero PCM and sector position for each of tracks 2–5. This is not a listening test. The transport handles one track at a time; cross-track ranges, finite repeats, single-BIN sheets and accurate CD timing are not implemented. SCSP mixes simple 8/16-bit PCM, forward loops, pitch, TL and pan once per video frame, monitoring effect-only inputs dry. Its unit test verifies PCM and IRQ bits. With the 24/12 dry-PCM/key-on/loop/pitch/pan patch (commit 236545b), a 4.500-frame prologue replay reports `audio ... nonzero frames=2996` (was 0); this proves the guest PCM reaches the mixer, not fidelity or audition. Full DSP, ADSR, timers/IRQ, FM, DMA and sample-accurate scheduling are still missing. `nonzero frames` counts mixed output buffers with at least one nonzero sample.
 
 ## First battle (audit, local disc)
 
@@ -55,7 +55,7 @@ screen shows (`勝利条件 敵を全滅せよ` / `敗北条件 ルジアンの�
 selected item, Down/Up move it and X opens status. The default item (`ターン終了`) ran
 the enemy turn and showed damage 18; Down Down C opens `ターン情報` (turn 1, clear,
 20 °C, victory/defeat conditions). Winning the battle, returning to the story and the
-in-game save menu are still unverified; audio remains `nonzero frames=0`.
+in-game save menu are still unverified; the 24/12 SCSP dry-PCM patch produces nonzero PCM in a 4.500-frame prologue (`nonzero frames=2996`), but DSP/envelopes/FM remain incomplete.
 
 ## Limits of the evidence
 

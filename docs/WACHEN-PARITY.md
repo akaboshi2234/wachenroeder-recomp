@@ -11,6 +11,17 @@ saves/memory card, launcher polido, QA do jogo todo, releases Windows+Linux) e a
 abertas no kanban. Nenhum save, screenshot ou byte de jogo entra no repositório: os
 artefatos de auditoria ficam em `cache/audit/` (ignorado pelo Git) e são apenas locais.
 
+## Escopo do pedido (24/12/2026)
+
+Paridade com o London Recompiled, **exceto**:
+
+- o seletor de capítulo (o Wachenröder não tem capítulos; não criar uma fachada de capítulos);
+- configurações de batalhas aleatórias, caso o Wachenröder não tenha batalhas aleatórias (não adicionar opções que o jogo não possui).
+
+Fora dessas exclusões, o alvo é: launcher completo (home, prepare/import, settings, controls, music, language, saves, about; sem capítulos), campanha/cenas/batalhas, áudio, vídeo/VDP, saves/memory card e autosave, CD-DA/CHD, FMV, SCU/DMA, pt-BR/EN/JA no jogo, 60 fps/velocidade/rewind, controles, desempenho, QA completo e releases Windows+Linux.
+
+Critério de paridade: a função funciona de ponta a ponta com o disco do usuário e é testada, não apenas a UI existe. Sem capítulo/random battle inventados. O mapa de tarefas e o status atual ficam nas seções abaixo e no kanban.
+
 ## Resumo executivo
 
 O preview v0.1 está **mais avançado do que o README dizia**. Com o disco local e uma rota
@@ -19,7 +30,7 @@ pelas cenas de história, abre a seleção de personagem (`PSEL.PAC`, ~quadro 47
 **entra no mapa tático da Batalha 1** (`MM01.PS`, ~quadro 53.600), com unidades, cursor,
 AP/HP, menu de sistema, status, informações de turno e ataque com dano. O que segue não
 verificado é a **campanha completa**: vencer a Batalha 1, voltar à história, salvar pelo
-menu do jogo e seguir até o fim. O áudio do jogo continua mudo (`nonzero frames=0`), VDP2
+menu do jogo e seguir até o fim. O áudio do jogo deixou de estar mudo no trecho testado: com o patch dry PCM de 24/12 (236545b), um prologo de 4.500 quadros reporta `nonzero frames=2996` (antes 0), mas DSP/ADSR/timers/FM/DMA ainda não estão completos; VDP2
 ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no interpretador,
 ~28–32 fps headless) e a UI de batalha/PSEL ainda não é traduzida em pt-BR.
 
@@ -49,7 +60,7 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 |---|---|---|---|
 | P0 | Campanha/batalha | Batalha 1 é alcançável e parcialmente interativa, mas **não há replay/teste que a vença e volte à história**; o texto do README (v0.1) ficou desatualizado | `t_8f4ad370` |
 | P0 | Campanha | Após a Batalha 1, não se sabe onde a campanha para (31 mapas `MM01`–`MM31` no disco) | `t_1e69ec3c` (filha de `t_8f4ad370`) |
-| P0 | SCSP/áudio | `audio ... nonzero frames=0` em todas as execuções; 68k roda, há key-ons e MVOL, mas o mix do jogo fica mudo | `t_fd0b2800` → `t_450f60b2` |
+| P0 | SCSP/áudio | PCM dry/key-on/loops/pitch/pan/MVOL funcionando (prologo 4.500 quadros: `nonzero frames=2996`); DSP/ADSR/timers/FM/DMA ainda não modelados | `t_fd0b2800` → `t_450f60b2` |
 | P1 | VDP2 | Color calculation/transparência, line windows e sprite window incompletos (`TODO(re)` em `vdp2.cpp`); seleção do menu de sistema **muda estado e CRAM mas o pixel renderizado não muda**; sem testes de render | `t_fa547489` |
 | P1 | VDP1/VDP2 | Rotação/RBG1, tabela de rotação VDP1 (`TVMR` bit 1), sombras e CC de sprite pendentes (`TODO(re)`); Batalha 1 usa 1,2 M de sprites distorcidos (opcode 2) | `t_2dd0b164` |
 | P1 | AOT/desempenho | `--prepare` descobre só 380 quadros (boot/título, 5.206 blocos); campanha roda no interpretador a ~30 fps | `t_e78d5a5e` |
@@ -106,15 +117,17 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 
 ### 4. SCSP / CD / áudio (P0/P2)
 
-- **Estado observado:** em 53.600 quadros o 68k executa ~1,22 bilhão de passos sem opcode
+- **Estado observado (atualizado 24/12):** em 53.600 quadros o 68k executa ~1,22 bilhão de passos sem opcode
   desconhecido; `scsp`: slot_writes=184, keyon=126, ctrl_writes=49.334, keyed=0,
   mvol=0, scieb=7a00, scipd=180, mcieb=2000, mcipd=1c0; slots 12/14/15 com dados de
   início/loop/fim; RAM de som 406.592/524.288 bytes não nulos. Em 1.600 quadros, MVOL
   oscilou 0x0201..0x020F no registrador 0x400 (126 escritas) e houve 241 key-ons.
-- **Sintoma:** **todas** as execuções reportam `audio ... nonzero frames=0`.
-  Diagnóstico local (build descartável, não commitado): forçando MVOL=15 houve 32/1200
-  chamadas de `render` não nulas; ou seja, o caminho PCM seco pode gerar amostra, mas o
-  jogo não chega a soar com o estado atual (falta envelope/DSP/FM/streaming/timers).
+  O commit 236545b implementa key-on por slot, PCM8/16, SA/LSA/LEA, loops, OCT/FNS,
+  pan/DISDL/MVOL e monitora seco slots que só alimentam o DSP; um prologo de 4.500
+  quadros reporta `audio ... nonzero frames=2996` (antes 0).
+- **Sintoma residual:** o mix seco agora tem PCM, mas ainda falta DSP/ADSR/timers/FM/DMA
+  para roteamento/fidelidade; não trate `nonzero frames=0` como sintoma geral de novo
+  sem repetir o teste com o build atual.
 - **CD-DA:** ISO cozido tem 0 trilhas de áudio; CUE de 5 faixas (t148) tem 4; `m3_disc`
   testa Play/Seek/3 s por trilha, mas isso não é audição no jogo. `cd_block.cpp` entrega o
   range inteiro por tick (pacing 150 setores/s TODO) e só aceita uma trilha por vez.

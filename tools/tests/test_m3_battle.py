@@ -1,5 +1,8 @@
+import contextlib
+import io
 import sys
 import unittest
+from argparse import Namespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,6 +38,47 @@ class BattleRouteTests(unittest.TestCase):
         self.assertFalse(m3_battle.left_character_select(static))
         self.assertTrue(m3_battle.left_character_select(moved))
         self.assertFalse(m3_battle.left_character_select([(1, "aaaa")]))
+
+    def test_psel_static_requires_constant_vram_and_two_master_states(self):
+        rows = [(47602 + i, {"master": "m1" if i % 2 else "m2", "vram": "v1"}) for i in range(30)]
+        self.assertTrue(m3_battle.psel_static(rows))
+        moving = [(47602 + i, {"master": f"m{i}", "vram": "v1"}) for i in range(30)]
+        self.assertFalse(m3_battle.psel_static(moving))
+        self.assertFalse(m3_battle.psel_static(rows[:4]))
+
+    def test_reached_battle_uses_vram_not_master_alone(self):
+        static_psel = [(47602 + i, {"master": "m1" if i % 2 else "m2", "vram": "19763d"}) for i in range(60)]
+        self.assertFalse(m3_battle.reached_battle(static_psel))
+        rows = [(47602 + i, {"master": f"m{i}", "vram": "19763d"}) for i in range(10)]
+        rows += [(48000 + i, {"master": f"b{i}", "vram": f"v{i}"}) for i in range(30)]
+        self.assertTrue(m3_battle.reached_battle(rows))
+        # Leaving the selection image into one frozen frame is not the animated map.
+        frozen = rows[:10] + [(48000 + i, {"master": "same", "vram": "deadbeef"}) for i in range(30)]
+        self.assertFalse(m3_battle.reached_battle(frozen))
+
+    def test_stale_save_hint_mentions_fresh_slot_or_replay(self):
+        message = m3_battle.stale_save_message("error: slot missing, damaged or incompatible\n")
+        self.assertIsNotNone(message)
+        self.assertIn("make-psel-save", message)
+        self.assertIn("--save-slot 2", message)
+        self.assertIsNone(m3_battle.stale_save_message("error: disc not found\n"))
+
+    def test_make_psel_events_match_replay_cadence(self):
+        import m3_replay
+
+        self.assertEqual(m3_battle.PSEL_REPLAY_FRAMES, 47600)
+        events = m3_battle.make_psel_events()
+        self.assertEqual(events, m3_replay.replay_events(47600))
+        self.assertEqual(events[0][0], 460)
+        self.assertEqual(events[-1][0], 47600)
+
+    def test_make_psel_save_rejects_short_replay_before_running(self):
+        args = Namespace(frames=100, make_psel_save=Path("/tmp/does-not-matter"), root=Path("."))
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            rc = m3_battle.make_psel_save(args, Path("/bin/false"), Path("/bin/false"))
+        self.assertEqual(rc, 1)
+        self.assertIn("47600", stderr.getvalue())
 
 
 if __name__ == "__main__":

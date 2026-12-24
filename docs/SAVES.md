@@ -13,3 +13,5 @@ The runtime observes CD reads against the disc's ISO directory. A new story, bac
 ## Verification
 
 CTest includes `wach_saves_test` and (SDL3) `wach_pad_test`. For the optional Linux disc integration run `python3 tests/saves_disc.py build-portable/WachRecomp /path/to/prepared/data`. It uses a temporary saves folder, compares every resumed frame checkpoint plus the final image against uninterrupted play, then corrupts a manual snapshot and checks recovery. For diagnostics `--load-slot N` restores at startup and `--save-slot N` saves on exit. Headless runs do not autosave unless passed `--autosave`.
+
+Save slots are tied to the runtime state layout even when the file format word still says v1: commit `236545b` added SCSP voice fields to the state archive without bumping the version, so older slots (for example `cache/audit/probes` or `run17`) validate their checksum but fail restore as "slot missing, damaged or incompatible". Regenerate a slot with the current build (`F5`, `--save-slot 2`, or `tools/m3_battle.py --make-psel-save DIR`). The helper reports that incompatibility explicitly instead of treating it as a successful PSEL load.

@@ -42,12 +42,34 @@ The test commands Play and Seek via the CD registers and checks three seconds of
 
 A scripted replay reaches the first battle map with the user disc. The standard A/Start
 cadence in `tools/m3_replay.py` stops at the character-select screen (`SELECTED`,
-~47,600 frames): it needs Right + A + Start. From a local slot-2 save on that screen,
-`python3 tools/m3_battle.py --disc cache/track1.iso --saves saves --screenshot cache/battle.ppm`
-applies that route and passes when the machine leaves the static selection screen; the
-battle map is visible within 600 frames after the load.
+~47,600 frames): it needs Right + A + Start. The slot-2 save must be made by the same
+runtime/state layout: save files from before commit `236545b` (for example
+`cache/audit/probes/*` and `cache/audit/run17`) keep a valid checksum but are rejected
+by `--load-slot` with `slot missing, damaged or incompatible`, because that commit added
+two bytes per SCSP voice to the state archive without bumping the slot format version.
+Create a fresh slot on `SELECTED` with F5 / `--save-slot 2`, or let the helper replay
+from boot and write one (`--make-psel-save DIR`, ~47,600 frames; it verifies the static
+VRAM at the end):
 
-Evidence from the audit (frames, hashes and files in `docs/WACHEN-PARITY.md`):
+```sh
+python3 tools/m3_battle.py --disc cache/track1.iso \
+    --make-psel-save cache/audit/psel_saves
+python3 tools/m3_battle.py --disc cache/track1.iso \
+    --saves cache/audit/psel_saves --screenshot cache/audit/battle.ppm
+```
+
+The helper applies the Right/A/Start route and passes only when the trace leaves the
+selection VRAM image and keeps changing on the battle map (master hashes alone change
+on the static PSEL wait loop, so they are not used as proof). A rebuilt slot at
+`cache/audit/psel_current/saves` (outside Git) was produced at the PSEL state, and at
+HEAD the 900-frame run passed with VRAM `19763dbedd45 -> 960600d6feef` (29 distinct
+tail VRAM hashes) and a screenshot of the battle map and units. With `--frames 6000`
+the same slot reaches the map plus the `システムコマンド` system menu
+(`ターン終了/ステータス/ターン情報/データ/コンフィグ/レーダー`), VRAM
+`19763dbedd45 -> 913849f979d3`, 13 distinct tail VRAM hashes; no turn-ending or
+victory/return input was sent.
+
+Evidence from the earlier audit (frames, hashes and files in `docs/WACHEN-PARITY.md`):
 `PSELBG.PAC`/`PSEL.PAC` are read by ~47,600; after the route the mission-objective
 screen shows (`勝利条件 敵を全滅せよ` / `敗北条件 ルジアンの死亡`) and the map loads
 (`RAND00.PAC`, `MM01.PS`, `PP01/02/05`, `ZP07/ZP20`, `BG03ALL.PS`, `SPRTEX.PS`) by

@@ -83,7 +83,15 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 - **Não verificado:** concluir a Batalha 1 (condição de vitória/derrota), retorno à
   história, próximos mapas, uso da Batalha 1 como checkpoint de autosave, fim de jogo.
 - **Input necessário no PSEL:** `Right` + `A` + `Start` (a cadência A/Start sozinha para).
-  Ver `tools/m3_battle.py`; o save do PSEL pode ser gerado com `F5`/`--save-slot 2`.
+  Ver `tools/m3_battle.py`; o save do PSEL pode ser gerado com `F5`/`--save-slot 2` ou
+  `--make-psel-save DIR`. Slots antigos (`cache/audit/probes`, `run17`) têm checksum
+  válido mas layout de estado anterior a `236545b` (2 bytes por voz SCSP a mais no
+  arquivo de estado, sem bump da versão do slot), então `--load-slot` os recusa; o
+  harness agora explica isso e exige um slot novo. Em HEAD, um slot novo no PSEL passa
+  a rota e chega ao mapa da Batalha 1 (VRAM `19763dbedd45` → `960600d6feef`, 29 hashes
+  de VRAM distintos na cauda em 900 quadros; screenshot com unidades). Com 6000 quadros
+  o mesmo slot mostra o mapa com o menu `システムコマンド` (VRAM `19763dbedd45` →
+  `913849f979d3`, 13 hashes distintos na cauda), sem enviar turno/vitória/retorno.
 - **Pré-requisito de leitura:** `MM01.PS` já aparece numa leitura da cena de ~41.600;
   `PSELBG.PAC`/`PSEL.PAC` vêm em ~47.600 e `RAND00.PAC`/`SPRTEX.PS`/`BG03ALL.PS` antes
   do mapa em ~53.600.

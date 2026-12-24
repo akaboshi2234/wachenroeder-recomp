@@ -32,7 +32,7 @@ AP/HP, menu de sistema, status, informações de turno e ataque com dano. O que 
 verificado é a **campanha completa**: vencer a Batalha 1, voltar à história, salvar pelo
 menu do jogo e seguir até o fim. O áudio do jogo deixou de estar mudo no trecho testado: com o patch dry PCM de 24/12 (236545b), um prologo de 4.500 quadros reporta `nonzero frames=2996` (antes 0), mas DSP/ADSR/timers/FM/DMA ainda não estão completos; VDP2
 ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no interpretador,
-~28–32 fps headless) e a UI de batalha/PSEL ainda não é traduzida em pt-BR.
+~28–32 fps headless) e a UI de batalha/PSEL ainda não é traduzida em pt-BR (o menu de sistema/turno da Batalha 1 passou a renderizar em pt-BR em `wach/i18n2`; PSEL e imagens seguem no original).
 
 ### Evidência principal (execuções locais reproduzíveis)
 
@@ -67,7 +67,7 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 | P1 | Saves | `diag backup: dirty=0` até 53.600; salvar/carregar pelo menu do jogo (backup RAM Saturn) não verificado | `t_475d0afc` |
 | P1 | Autosave | Heurística de “battle exit” por leituras de CD não foi testada numa batalha real | `t_9f6c5c02` |
 | P2 | CD-DA/CD | ISO cozido não tem áudio; CUE de 5 faixas tem 4 trilhas; bloco de CD entrega o range inteiro de uma vez (timing TODO); CHD depende de `chdman` | `t_0226c459` |
-| P2 | i18n | Tabela 100% aprovada, mas UI de batalha/PSEL (sistema, status, prompts, nomes) fica em japonês/inglês no pt-BR; imagens/vídeo sem tradução | `t_aa0e747f` |
+| P2 | i18n | Tabela 100% aprovada; menu de sistema/turno da batalha já renderiza em pt-BR via `GameText`, mas PSEL (prompts/nome/status), valor de clima e imagens/vídeo seguem no original | `t_aa0e747f` |
 | P2 | SCU/DMA | DSP do SCU é só stub; uso de DSP/modos de DMA do SCU ao longo do jogo não medido | `t_4b4ccfff` |
 | P2 | FMV | 18 `.CAK` no disco, codec TODO(re); campanha inicial não os leu, mas uso no resto da campanha é desconhecido | `t_fb8928b7` |
 | P3 | Launcher | Layout London no commit `b97c12f`; falta auditoria final página a página/visual | `t_edda03c9` |
@@ -161,11 +161,25 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 - Tabela `strings/pt-BR.json`: **2.854 entradas, 100% approved** (commit `fffd26e`,
   validador 0 erros/0 warnings). O overlay em jogo (`GameText`) traduz diálogo/opções;
   captura local em ~35.600 mostra caixa pt-BR com acentos corretos e sem corte.
-- **Lacuna comprovada:** em ~47.600 (PSEL) e ~53.600 (menu de sistema da batalha) a
-  captura pt-BR é **idêntica** à ja-JP; os comandos システムコマンド/ターン終了/… e
-  nomes/rótulos continuam no original; textos desenhados como imagem e vídeos ficam
-  fora do overlay (`docs/GAME_TEXT.md` já reconhece cobertura parcial).
-- **Tarefa:** `t_aa0e747f` (UI de batalha/PSEL) e QA final `t_ab19aff1`.
+- **Batalha (corrigido em `wach/i18n2`):** o menu de sistema (`MM01.PS:2`, 7 campos)
+  agora é reconhecido com tinta branca `0xF8F8F8` (o diálogo usa cinza `0xA0A0A0`), sem
+  misturar cores na extração de glifos; 5 rótulos foram encurtados para caber no campo
+  (ex.: `Info. turno`, `Temp.`, `Comum`, `Sem eq.`). Evidência local: estado da Batalha 1
+  (quadro 53.600) carregado em worktree base `ab0dd56` (compatível com o save) mostra os
+  7 rótulos em pt-BR e a tela `ターン情報` com `Turno atual/Clima/Temp./Vence/Perde` em
+  pt-BR, com hashes de estado idênticos ja-JP × pt-BR; o valor dinâmico de clima (`晴れ`)
+  permanece japonês.
+- **Lacuna comprovada:** em ~47.600 (PSEL) a captura pt-BR segue **idêntica** à ja-JP:
+  `SELECTED`, prompts `A.C/X/START`, nome/status e arte são gráficos/imagem embutidos,
+  não tabelas de script localizáveis estaticamente; textos em imagem e vídeos ficam fora
+  do overlay (`docs/GAME_TEXT.md` reconhece cobertura parcial). Nenhum texto novo foi
+  inventado para essas imagens; a contagem segue 2.854.
+- **Bloqueio de validação no HEAD:** saves locais de 22/12 (PSEL/Batalha 1) são
+  incompatíveis após `236545b` (`state.cpp` passou a serializar `ended`/`backward` por
+  voz SCSP); `--load-slot 2` responde `slot missing, damaged or incompatible`. A captura
+  de batalha acima foi feita no worktree legado `ab0dd56` com o mesmo código de `GameText`
+  e a mesma tabela; gerar novo save pelo HEAD exige replay até ~53.600.
+- **Tarefas:** `t_aa0e747f` (UI de batalha/PSEL) e QA final `t_ab19aff1`.
 
 ### 8. Launcher / release / QA (P3)
 

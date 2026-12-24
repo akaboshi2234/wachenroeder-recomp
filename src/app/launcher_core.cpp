@@ -208,6 +208,9 @@ const Translation kTranslations[] = {
     {"settings.title", "Configurações", "Settings", "設定"},
     {"settings.display", "Tela", "Display", "画面"},
     {"settings.performance", "Desempenho", "Performance", "動作"},
+    {"settings.audio", "Áudio", "Audio", "音"},
+    {"settings.game_audio_volume", "Volume do jogo", "Game volume", "ゲームの音量"},
+    {"settings.game_audio_mute", "Sem som no jogo", "Mute game audio", "ゲームの音を消す"},
     {"settings.data", "Dados e diagnóstico", "Data and diagnostics", "データと診断"},
     {"settings.fullscreen", "Tela cheia ao jogar", "Fullscreen when playing", "プレイ時にフルスクリーン"},
     {"settings.note",
@@ -578,6 +581,12 @@ bool load_config(const std::string& path, Config& out, std::string* error) {
         const int track = static_cast<int>(value->as_number() + 0.5);
         if (track >= -1 && track < 10000) out.music_track = track;
     }
+    if (const i18n::Json* value = root.find("game_audio_volume"); value != nullptr && value->is_number()) {
+        out.game_audio_volume = std::clamp(static_cast<int>(value->as_number() + 0.5), 0, 100);
+    }
+    if (const i18n::Json* value = root.find("game_audio_mute"); value != nullptr && value->is_bool()) {
+        out.game_audio_mute = value->as_bool();
+    }
     return true;
 }
 
@@ -614,7 +623,9 @@ bool save_config(const std::string& path, const Config& cfg, std::string* error)
     text += std::string("  \"music_shuffle\": ") + (cfg.music_shuffle ? "true" : "false") + ",\n";
     text += "  \"music_repeat\": " + json_quote(cfg.music_repeat == "off" || cfg.music_repeat == "one" ? cfg.music_repeat
                                                                                                   : "all") + ",\n";
-    text += "  \"music_track\": " + std::to_string(cfg.music_track) + "\n";
+    text += "  \"music_track\": " + std::to_string(cfg.music_track) + ",\n";
+    text += "  \"game_audio_volume\": " + std::to_string(std::clamp(cfg.game_audio_volume, 0, 100)) + ",\n";
+    text += "  \"game_audio_mute\": " + std::string((cfg.game_audio_mute ? "true" : "false")) + "\n";
     text += "}\n";
     if (!fs::ensure_parent_directory(path, error)) return false;
     const std::string tmp = path + ".tmp";

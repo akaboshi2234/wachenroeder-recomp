@@ -1709,6 +1709,17 @@ void Launcher::draw_settings() {
     ImGui::TextWrapped("%s", T("settings.note"));
     ImGui::PopStyleColor();
     ImGui::Spacing();
+    ImGui::SeparatorText(T("settings.audio"));
+    int game_volume = cfg_.game_audio_volume;
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::SliderInt("##game_audio_volume", &game_volume, 0, 100, "")) {
+        cfg_.game_audio_volume = game_volume;
+        if (game_volume > 0) cfg_.game_audio_mute = false;
+        store_config();
+    }
+    ImGui::Text("%s: %d%%", T("settings.game_audio_volume"), cfg_.game_audio_mute ? 0 : cfg_.game_audio_volume);
+    if (ImGui::Checkbox(T("settings.game_audio_mute"), &cfg_.game_audio_mute)) store_config();
+    ImGui::Spacing();
     ImGui::SeparatorText(T("settings.data"));
     ImGui::TextColored(gold, "%s", T("settings.data_dir"));
     ImGui::TextWrapped("%s", options_.data_dir.c_str());
@@ -2390,6 +2401,10 @@ bool Launcher::capture_screenshot() {
 bool Launcher::launch_game(bool continue_save) {
     if (screenshot_mode_) return false;
     std::vector<std::string> args = {exe_path(), "--play", "--data", options_.data_dir, "--language", cfg_.game_language};
+    if (cfg_.game_audio_mute || cfg_.game_audio_volume > 0) {
+        args.push_back("--audio-volume");
+        args.push_back(std::to_string(cfg_.game_audio_mute ? 0 : cfg_.game_audio_volume));
+    }
     if (continue_save && !previews_.empty()) {
         args.push_back("--load-slot");
         args.push_back(std::to_string(resume_ ? resume_ : previews_.front().slot));

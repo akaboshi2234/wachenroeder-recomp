@@ -30,7 +30,7 @@ Allow about 1 GB of free space during the first setup. Your disc stays where you
 
 - **The full campaign** — the opening scenes, party selection and the first battle map load and respond to input, but a complete campaign playthrough has not been verified.
 - **Battles** — the first battle's map, turn menu and attacks are reached; finishing a battle and returning to the story are not verified yet.
-- **Audio** — the guest PCM path now produces nonzero mixed frames in a 4.500-frame prologue replay (`nonzero frames=2996`, was 0) after the dry-PCM/key-on/loops/pitch/pan patch, but full DSP/ADSR/timers/FM/DMA and fidelity/audition are still pending; the launcher's music player works.
+- **Audio** — the guest PCM path now produces nonzero mixed frames in a 4.500-frame prologue replay (`nonzero frames=2996`, was 0) after the dry-PCM/key-on/loops/pitch/pan patch, but full DSP/ADSR/timers/FM/DMA and fidelity/audition are still pending; the launcher's music player works and the game volume/mute setting is passed to `--audio-volume`.
 - **Some graphics and menus** — VDP2 color calculation, line windows and rotation are still approximate; some menu highlights do not show and a few scenes may show visual artifacts.
 - **Translation** — the pt-BR table is reviewed (2,854 entries) and dialogue/options are translated, but battle/selection screens and image text still stay Japanese or English.
 

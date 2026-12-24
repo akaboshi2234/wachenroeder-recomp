@@ -188,6 +188,8 @@ void test_config() {
     CHECK(!loaded.music_shuffle);
     CHECK_EQ(loaded.music_repeat, std::string("all"));
     CHECK_EQ(loaded.music_track, -1);
+    CHECK_EQ(loaded.game_audio_volume, 80);
+    CHECK(!loaded.game_audio_mute);
 
     Config config;
     config.ui_language = "en-US";
@@ -203,6 +205,8 @@ void test_config() {
     config.music_shuffle = true;
     config.music_repeat = "one";
     config.music_track = 37;
+    config.game_audio_volume = 37;
+    config.game_audio_mute = true;
     CHECK(save_config(path, config, &error));
     CHECK(fs::is_regular_file(path));
     Config roundtrip;
@@ -218,6 +222,8 @@ void test_config() {
     CHECK(roundtrip.music_shuffle);
     CHECK_EQ(roundtrip.music_repeat, std::string("one"));
     CHECK_EQ(roundtrip.music_track, 37);
+    CHECK_EQ(roundtrip.game_audio_volume, 37);
+    CHECK(roundtrip.game_audio_mute);
 
     // Older launcher.json without music keys keeps the music defaults.
     CHECK(fs::write_text_file(path, "{\"schema\":\"wach.launcher/1\",\"ui_language\":\"pt-BR\"}", &error));
@@ -228,14 +234,13 @@ void test_config() {
     CHECK_EQ(legacy.music_volume, 80);
     CHECK_EQ(legacy.music_track, -1);
     CHECK_EQ(legacy.music_repeat, std::string("all"));
+    CHECK_EQ(legacy.game_audio_volume, 80);
+    CHECK(!legacy.game_audio_mute);
     CHECK_EQ(legacy.schema, std::string(kConfigSchema));  // v1 normalized to current
 
     // Versioned profile: v1 (v0.1) keeps every value and migrates to v2 on save,
     // including the scaling/filtering keys that the launcher no longer exposes.
-    CHECK(fs::write_text_file(path,
-                              "{\"schema\":\"wach.launcher/1\",\"ui_language\":\"en-US\",\"game_language\":\"pt-BR\","
-                              "\"fullscreen\":true,\"nearest\":false,\"integer_scale\":false,\"music_volume\":35,"
-                              "\"music_repeat\":\"one\",\"music_track\":12}",
+    CHECK(fs::write_text_file(path,                              R"({"schema":"wach.launcher/1","ui_language":"en-US","game_language":"pt-BR","fullscreen":true,"nearest":false,"integer_scale":false,"music_volume":35,"music_repeat":"one","music_track":12,"game_audio_volume":42,"game_audio_mute":true})",
                               &error));
     Config migrated;
     CHECK(load_config(path, migrated, &error));
@@ -247,6 +252,8 @@ void test_config() {
     CHECK_EQ(migrated.music_volume, 35);
     CHECK_EQ(migrated.music_repeat, std::string("one"));
     CHECK_EQ(migrated.music_track, 12);
+    CHECK_EQ(migrated.game_audio_volume, 42);
+    CHECK(migrated.game_audio_mute);
     CHECK(save_config(path, migrated, &error));
     std::string saved;
     CHECK(fs::read_text_file(path, saved, &error));
@@ -278,6 +285,12 @@ void test_config() {
     CHECK_EQ(sanitised.music_repeat, std::string("all"));
     CHECK_EQ(sanitised.music_track, -1);
     CHECK(sanitised.music_shuffle);
+    CHECK(fs::write_text_file(path,
+                              "{\"music_volume\":250,\"game_audio_volume\":250,\"game_audio_mute\":\"weird\"}",
+                              &error));
+    CHECK(load_config(path, sanitised, &error));
+    CHECK_EQ(sanitised.game_audio_volume, 100);
+    CHECK(!sanitised.game_audio_mute);
     CHECK(fs::write_text_file(path, R"({"keys":[59,82,81,80,79,29,27,6,4,22,7,20,8],
         "pads":[6,6,12,13,14,0,1,10,2,3,9,-1,-2],"speed":0,"aspect":"invalid"})", &error));
     CHECK(load_config(path, sanitised, &error));

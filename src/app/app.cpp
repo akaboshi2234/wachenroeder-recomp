@@ -68,6 +68,7 @@ struct Options {
     bool force = false;
     bool launcher = false;
     bool fullscreen = false;
+    std::optional<u32> audio_volume;
     std::optional<std::string> data;
     std::optional<std::string> module;
     std::optional<std::string> module_info;
@@ -129,6 +130,8 @@ void print_usage(std::ostream& out) {
            "                       pad:down,pad:a (keyboard tokens: up down left right return escape\n"
            "                       backspace space wait[:N])\n"
            "  --fullscreen         Start the game fullscreen (same as [video].fullscreen = true)\n"
+           "  --audio-volume PERCENT\n"
+           "                     Override scsp_volume/cdda_volume (0..100) for this run\n"
            "  --print-config       Print the effective configuration and exit\n"
            "  --help, -h           Show this help and exit\n"
            "  --version            Show version and exit\n"
@@ -229,6 +232,15 @@ bool parse_options(int argc, char** argv, Options& options, std::string& error) 
         } else if (name == "--fullscreen") {
             if (!reject_inline()) return false;
             options.fullscreen = true;
+        } else if (name == "--audio-volume") {
+            std::string value;
+            if (!take_value(value)) return false;
+            u32 percent = 0;
+            if (!parse_unsigned(value, percent) || percent > 100u) {
+                error = "option --audio-volume requires an integer from 0 to 100";
+                return false;
+            }
+            options.audio_volume = percent;
         } else if (name == "--launcher-screenshot") {
             std::string value;
             if (!take_value(value)) return false;
@@ -748,6 +760,10 @@ int run(int argc, char** argv) {
     }
     if (options.fullscreen) {
         table.set("video", "fullscreen", toml::Value::make_boolean(true));
+    }
+    if (options.audio_volume.has_value()) {
+        table.set("audio", "scsp_volume", toml::Value::make_integer(*options.audio_volume));
+        table.set("audio", "cdda_volume", toml::Value::make_integer(*options.audio_volume));
     }
     if (options.play) {
         table.set("paths", "disc", toml::Value::make_string(*options.disc));

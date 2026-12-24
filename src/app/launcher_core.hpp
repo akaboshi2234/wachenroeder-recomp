@@ -113,6 +113,8 @@ struct Config {
     bool music_shuffle = false;
     std::string music_repeat = "all";  // off | all | one
     int music_track = -1;           // last selected/played playlist index
+    int game_audio_volume = 80;     // 0..100, sent to --audio-volume
+    bool game_audio_mute = false;
 };
 
 // Missing file -> defaults, returns true. Malformed file -> defaults, *error

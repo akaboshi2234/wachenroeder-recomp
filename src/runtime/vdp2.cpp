@@ -64,6 +64,15 @@ u32 cram_color(std::span<const u8> cram, int mode, u32 index) {
     }
 }
 
+bool cram_msb(std::span<const u8> cram, int mode, u32 index) {
+    if (mode == 0 || mode == 1) {
+        const u32 a = (index << 1) & kCramMask;
+        return (be16(cram.data() + a) & 0x8000u) != 0;
+    }
+    const u32 a = (index << 2) & kCramMask;
+    return (be32(cram.data() + a) & 0x80000000u) != 0;
+}
+
 u32 rgb555_to_argb(u16 pixel) {
     const u32 r = static_cast<u32>(pixel & 0x1Fu) << 3;
     const u32 g = static_cast<u32>((pixel >> 5) & 0x1Fu) << 3;
@@ -90,19 +99,14 @@ struct Clip {
     int yend = 0;
 };
 
-void read_window_coordinates(int num, Clip& clip, const RegView& regs) {
-    if (num == 0) {
-        clip.xstart = regs.w(0xC0);
-        clip.ystart = regs.w(0xC2) & 0x1FF;
-        clip.xend = regs.w(0xC4);
-        clip.yend = regs.w(0xC6) & 0x1FF;
-    } else {
-        clip.xstart = regs.w(0xC8);
-        clip.ystart = regs.w(0xCA) & 0x1FF;
-        clip.xend = regs.w(0xCC);
-        clip.yend = regs.w(0xCE) & 0x1FF;
-    }
-    switch ((regs.w(0x00) >> 1) & 0x3) {
+struct WindowDef {
+    Clip rect[2];
+    bool line[2] = {false, false};
+    u32 line_addr[2] = {0, 0};
+};
+
+void scale_window_x(u16 tvmd, Clip& clip) {
+    switch ((tvmd >> 1) & 0x3u) {
         case 0:  // normal
             clip.xstart = (clip.xstart >> 1) & 0x1FF;
             clip.xend = (clip.xend >> 1) & 0x1FF;
@@ -122,17 +126,74 @@ void read_window_coordinates(int num, Clip& clip, const RegView& regs) {
     }
 }
 
-void read_window_data(int wctl, Clip clip[2], const RegView& regs) {
-    clip[0] = Clip{};
-    clip[1] = Clip{};
-    if ((wctl & 0x2) != 0) read_window_coordinates(0, clip[0], regs);
-    if ((wctl & 0x8) != 0) read_window_coordinates(1, clip[1], regs);
-    // TODO(re): line windows (LWTA0/LWTA1 + WCTL.LW bits) and the VDP1
-    // sprite-window mask.
+void read_window_coordinates(int num, Clip& clip, const RegView& regs) {
+    if (num == 0) {
+        clip.xstart = regs.w(0xC0);
+        clip.ystart = regs.w(0xC2) & 0x1FF;
+        clip.xend = regs.w(0xC4);
+        clip.yend = regs.w(0xC6) & 0x1FF;
+    } else {
+        clip.xstart = regs.w(0xC8);
+        clip.ystart = regs.w(0xCA) & 0x1FF;
+        clip.xend = regs.w(0xCC);
+        clip.yend = regs.w(0xCE) & 0x1FF;
+    }
+    scale_window_x(regs.w(0x00), clip);
+}
+
+void read_window_data(int wctl, WindowDef& win, const RegView& regs) {
+    win = WindowDef{};
+    if ((wctl & 0x2) != 0) read_window_coordinates(0, win.rect[0], regs);
+    if ((wctl & 0x8) != 0) read_window_coordinates(1, win.rect[1], regs);
+    // Line window enable is bit 15 of LWTA0/LWTA1; the 18-bit table address
+    // field is stored in bits 18..1 and multiplied by 4 to form a VRAM byte
+    // address (ST-058-R2 8.x, "Line Window Table Address Register").
+    if ((wctl & 0x2) != 0 && (regs.w(0xD8) & 0x8000u) != 0) {
+        win.line[0] = true;
+        win.line_addr[0] = (regs.l(0xD8) & 0x7FFFEu) << 1;
+    }
+    if ((wctl & 0x8) != 0 && (regs.w(0xDC) & 0x8000u) != 0) {
+        win.line[1] = true;
+        win.line_addr[1] = (regs.l(0xDC) & 0x7FFFEu) << 1;
+    }
+    // TODO(re): sprite-window mask from VDP1 palette MSB data.
+}
+
+// Resolves the rectangular window or its per-line horizontal override for
+// scanline *y* (single-density interlace shares one table entry per 2 lines).
+void read_window_clip(const WindowDef& win, u16 tvmd, int y, std::span<const u8> vram, Clip clip[2]) {
+    clip[0] = win.rect[0];
+    clip[1] = win.rect[1];
+    const int row = (((tvmd >> 6) & 0x3u) == 2u) ? (y >> 1) : y;
+    for (int i = 0; i < 2; ++i) {
+        if (!win.line[i]) continue;
+        const u32 addr = (win.line_addr[i] + static_cast<u32>(row) * 4u) & kVramMask;
+        const u16 xs = be16(vram.data() + addr);
+        const u16 xe = be16(vram.data() + ((addr + 2u) & kVramMask));
+        if (xe == 0xFFFFu) {
+            // Common convention (3D Baseball, Panzer Dragoon Saga): an all-ones
+            // end coordinate marks a line with no active window. Invert the
+            // range so the whole line is outside the window.
+            clip[i].xstart = 1;
+            clip[i].xend = 0;
+            continue;
+        }
+        Clip line_clip;
+        line_clip.xstart = static_cast<int>(xs & 0x3FFu);
+        line_clip.xend = static_cast<int>(xe & 0x3FFu);
+        scale_window_x(tvmd, line_clip);
+        clip[i].xstart = line_clip.xstart;
+        clip[i].xend = line_clip.xend;
+    }
 }
 
 int test_window(int wctl, int enablemask, int inoutmask, const Clip& clip, int x, int y) {
     if ((wctl & enablemask) != 0) {
+        // ST-058-R2: a start coordinate larger than the end coordinate puts
+        // the whole screen outside the window (inside area is empty).
+        if (clip.xstart > clip.xend || clip.ystart > clip.yend) {
+            return (wctl & inoutmask) != 0 ? 0 : 1;
+        }
         if ((wctl & inoutmask) != 0) {
             // Draw inside the window.
             if (x < clip.xstart || x > clip.xend || y < clip.ystart || y > clip.yend) return 0;
@@ -200,16 +261,20 @@ struct LayerPixel {
     u8 priority = 0;
     u8 alpha = 0x3F;
     u8 valid = 0;
-    u8 reserved = 0;
+    u8 colorcalc = 0;  // top color calculation enabled for this dot
+    u8 ratio = 0;      // 5-bit xxCCRT register value for this dot
 };
 
-inline void put_layer_pixel(LayerPixel& dst, u32 color, int priority) {
+inline void put_layer_pixel(LayerPixel& dst, u32 color, int priority, bool colorcalc = false,
+                            u8 ratio = 0) {
     if (priority <= 0) return;  // priority 0 is transparent on VDP2
     if (priority > 7) priority = 7;
     dst.color = color;
     dst.priority = static_cast<u8>(priority);
     dst.alpha = 0x3F;
     dst.valid = 1;
+    dst.colorcalc = colorcalc ? 1 : 0;
+    dst.ratio = ratio;
 }
 
 struct Layer {
@@ -220,6 +285,10 @@ struct Layer {
     int transparencyenable = 1;
     int specialprimode = 0;
     int specialfunction = 0;
+    int specialcolormode = 0;
+    int specialcolorfunction = 0;
+    int ccr = 0;
+    bool cc_enable = false;
     int mapwh = 2;
     int planew = 1;
     int planew_bits = 0;
@@ -379,6 +448,7 @@ struct PatternInfo {
     u32 paladdr = 0;
     int flipfunction = 0;
     int specialfunction = 0;
+    int specialcolorfunction = 0;
 };
 
 PatternInfo decode_pattern(const Layer& li, const RegView& regs, std::span<const u8> vram, u32 addr) {
@@ -387,6 +457,7 @@ PatternInfo decode_pattern(const Layer& li, const RegView& regs, std::span<const
     if (li.patterndatasize == 1) {
         const u16 tmp = vram16(vram, addr);
         p.specialfunction = static_cast<int>((supplement >> 9) & 1u);
+        p.specialcolorfunction = static_cast<int>((supplement >> 8) & 1u);
         if (li.colornumber == 0) {
             p.paladdr = ((static_cast<u32>(tmp) & 0xF000u) >> 8) | ((supplement & 0xE0u) << 3);
         } else {
@@ -420,6 +491,7 @@ PatternInfo decode_pattern(const Layer& li, const RegView& regs, std::span<const
             p.paladdr = (static_cast<u32>(tmp1) & 0x70u) << 4;
         }
         p.specialfunction = static_cast<int>((tmp1 & 0x2000u) >> 13);
+        p.specialcolorfunction = static_cast<int>((tmp1 & 0x1000u) >> 12);
     }
     if ((regs.w(0x06) & 0x8000u) == 0) {
         p.charaddr &= 0x3FFFu;
@@ -437,7 +509,9 @@ bool pixel_is_special_priority(int specialcode, u32 dot) {
 // coordinates; *cellw* is 8 for tile patterns (including the 8x8 sub-tile
 // layout of 16x16 patterns) or the bitmap width for bitmap screens.
 bool fetch_pixel_from_vram(const Layer& li, std::span<const u8> vram, std::span<const u8> cram, int cmode,
-                           u32 charaddr, u32 palbase, int x, int y, int cellw, u32& color, u32& dot) {
+                           u32 charaddr, u32 palbase, int x, int y, int cellw, u32& color, u32& dot,
+                           bool& palette_msb) {
+    palette_msb = false;
     switch (li.colornumber) {
         case 0: {  // 4 bpp, 16 colors
             const u32 byte_index = static_cast<u32>((y * cellw + x) >> 1);
@@ -445,6 +519,7 @@ bool fetch_pixel_from_vram(const Layer& li, std::span<const u8> vram, std::span<
             dot = ((x & 1) == 0) ? static_cast<u32>(packed >> 4) : static_cast<u32>(packed & 0x0Fu);
             if (dot == 0u && li.transparencyenable != 0) return false;
             color = cram_color(cram, cmode, palbase + dot);
+            palette_msb = cram_msb(cram, cmode, palbase + dot);
             return true;
         }
         case 1: {  // 8 bpp, 256 colors
@@ -452,6 +527,7 @@ bool fetch_pixel_from_vram(const Layer& li, std::span<const u8> vram, std::span<
             dot = vram[(charaddr + byte_index) & kVramMask];
             if (dot == 0u && li.transparencyenable != 0) return false;
             color = cram_color(cram, cmode, palbase + dot);
+            palette_msb = cram_msb(cram, cmode, palbase + dot);
             return true;
         }
         case 2: {  // 16 bpp palette
@@ -459,6 +535,7 @@ bool fetch_pixel_from_vram(const Layer& li, std::span<const u8> vram, std::span<
             dot = vram16(vram, charaddr + word_index * 2u);
             if (dot == 0u && li.transparencyenable != 0) return false;
             color = cram_color(cram, cmode, palbase + dot);
+            palette_msb = cram_msb(cram, cmode, palbase + dot);
             return true;
         }
         case 3: {  // 16 bpp direct RGB555 (bit 15 = opaque flag)
@@ -485,11 +562,33 @@ bool fetch_pixel_from_vram(const Layer& li, std::span<const u8> vram, std::span<
     }
 }
 
+bool color_calc_dot_allowed(const Layer& li, int specialcolorfunction, bool is_rgb,
+                            bool palette_msb, u32 dot) {
+    if (!li.cc_enable) return false;
+    switch (li.specialcolormode) {
+        case 0:
+            return true;  // enabled per screen by CCCTL.xxCCEN
+        case 1:
+            return (specialcolorfunction & 1) != 0;
+        case 2:
+            return (specialcolorfunction & 1) != 0 &&
+                   pixel_is_special_priority(li.specialcode, dot);
+        case 3:
+            return is_rgb || palette_msb;
+        default:
+            return false;
+    }
+}
+
 void draw_scroll_layer(Layer& li, const RegView& regs, std::span<const u8> vram, std::span<const u8> cram,
                        int width, int height, int cmode, LayerPixel* out) {
     if (!li.enable) return;
-    Clip clip[2];
-    read_window_data(li.wctl, clip, regs);
+    WindowDef win;
+    read_window_data(li.wctl, win, regs);
+    const int ccwctl = (regs.w(0xD6) >> 8) & 0xFF;
+    WindowDef ccwin;
+    read_window_data(ccwctl, ccwin, regs);
+    const u16 tvmd = regs.w(0x00);
     const bool tile = !li.isbitmap;
     int planepixelwidth = 0;
     int planepixelwidth_bits = 0;
@@ -559,6 +658,10 @@ void draw_scroll_layer(Layer& li, const RegView& regs, std::span<const u8> vram,
         }
         Y &= ymask;
 
+        Clip clip[2];
+        read_window_clip(win, tvmd, j, vram, clip);
+        Clip ccclip[2];
+        read_window_clip(ccwin, tvmd, j, vram, ccclip);
         LayerPixel* const row = out + static_cast<std::size_t>(j) * static_cast<std::size_t>(width);
         for (int i = 0; i < width; ++i) {
             if (test_both_window(li.wctl, clip, i, j) == 0) continue;
@@ -627,7 +730,9 @@ void draw_scroll_layer(Layer& li, const RegView& regs, std::span<const u8> vram,
                                     ((li.colornumber == 2) ? 0u : pat.paladdr);
                 u32 color = 0;
                 u32 dot = 0;
-                if (!fetch_pixel_from_vram(li, vram, cram, cmode, pat.charaddr, palbase, tx, ty, 8, color, dot)) {
+                bool palette_msb = false;
+                if (!fetch_pixel_from_vram(li, vram, cram, cmode, pat.charaddr, palbase, tx, ty, 8, color, dot,
+                                           palette_msb)) {
                     continue;
                 }
                 int priority = li.priority;
@@ -639,16 +744,21 @@ void draw_scroll_layer(Layer& li, const RegView& regs, std::span<const u8> vram,
                                     ? 1
                                     : 0);
                 }
-                // TODO(re): color calculation alpha / line screen / color
-                // offset selection; title state yields fully opaque dots.
-                put_layer_pixel(row[i], color, priority);
+                // Color calculation enable is decided per dot (special color
+                // calculation modes) and masked by the CC window; line
+                // screen and color offset remain separate functions.
+                bool cc = color_calc_dot_allowed(li, pat.specialcolorfunction, li.colornumber >= 3,
+                                                 palette_msb, dot);
+                if (cc && test_both_window(ccwctl, ccclip, i, j) == 0) cc = false;
+                put_layer_pixel(row[i], color, priority, cc, static_cast<u8>(li.ccr & 0x1F));
             } else {
                 const u32 palbase = static_cast<u32>(li.coloroffset) +
                                     ((li.colornumber == 2) ? 0u : static_cast<u32>(li.base_paladdr));
                 u32 color = 0;
                 u32 dot = 0;
+                bool palette_msb = false;
                 if (!fetch_pixel_from_vram(li, vram, cram, cmode, static_cast<u32>(li.base_charaddr), palbase, x, Y,
-                                           li.cellw, color, dot)) {
+                                           li.cellw, color, dot, palette_msb)) {
                     continue;
                 }
                 int priority = li.priority;
@@ -656,7 +766,10 @@ void draw_scroll_layer(Layer& li, const RegView& regs, std::span<const u8> vram,
                     priority = (priority & 0xE) |
                                ((pixel_is_special_priority(li.specialcode, dot)) ? 1 : 0);
                 }
-                put_layer_pixel(row[i], color, priority);
+                bool cc = color_calc_dot_allowed(li, li.specialcolorfunction, li.colornumber >= 3,
+                                                 palette_msb, dot);
+                if (cc && test_both_window(ccwctl, ccclip, i, j) == 0) cc = false;
+                put_layer_pixel(row[i], color, priority, cc, static_cast<u8>(li.ccr & 0x1F));
             }
         }
     }
@@ -772,8 +885,25 @@ SpritePixelInfo decode_sprite_pixel(int type, u16& pixel) {
     return s;
 }
 
-void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode, const Vdp1& vdp1, int width,
-                        int height, LayerPixel* out) {
+bool sprite_cc_condition(const RegView& regs, int priority, bool color_msb) {
+    if ((regs.w(0xEC) & 0x40u) == 0) return false;  // SPCCEN
+    const u16 spctl = regs.w(0xE0);
+    const int cond = (spctl >> 12) & 0x3;
+    const int cmp = (spctl >> 8) & 0x7;
+    switch (cond) {
+        case 0:
+            return priority <= cmp;
+        case 1:
+            return priority == cmp;
+        case 2:
+            return priority >= cmp;
+        default:
+            return color_msb;
+    }
+}
+
+void draw_sprite_layer(const RegView& regs, std::span<const u8> vram, std::span<const u8> cram, int cmode,
+                        const Vdp1& vdp1, int width, int height, LayerPixel* out) {
     if (!vdp1.display_enabled() || (regs.w(0x00) & 0x8000u) == 0) return;
     const u16 spctl = regs.w(0xE0);
     const bool colormode = (spctl & 0x20u) != 0;
@@ -791,8 +921,17 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
     };
     const u32 vdp1coloroffset = (static_cast<u32>(regs.w(0xE6)) & 0x70u) << 4;  // CRAOFB
     const int wctl = (regs.w(0xD4) >> 8) & 0xFF;                                // WCTLC sprite window
-    Clip clip[2];
-    read_window_data(wctl, clip, regs);
+    WindowDef win;
+    read_window_data(wctl, win, regs);
+    const int ccwctl = (regs.w(0xD6) >> 8) & 0xFF;
+    WindowDef ccwin;
+    read_window_data(ccwctl, ccwin, regs);
+    const u16 tvmd = regs.w(0x00);
+    const u16 ccr[4] = {regs.w(0x100), regs.w(0x102), regs.w(0x104), regs.w(0x106)};
+    u8 sprite_ratio[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 8; ++i) {
+        sprite_ratio[i] = static_cast<u8>((ccr[i >> 1] >> ((i & 1) ? 8 : 0)) & 0x1F);
+    }
 
     const int vdp1width = vdp1.draw_width();
     const int vdp1height = vdp1.draw_height();
@@ -802,6 +941,10 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
 
     for (int y = 0; y < height; ++y) {
         if (y >= vdp1height) break;
+        Clip clip[2];
+        read_window_clip(win, tvmd, y, vram, clip);
+        Clip ccclip[2];
+        read_window_clip(ccwin, tvmd, y, vram, ccclip);
         LayerPixel* const row = out + static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
         for (int x = 0; x < width; ++x) {
             // TODO(re): VDP1 rotation parameter table (TVMR bit 1) is not
@@ -818,6 +961,9 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
             u32 color = 0;
             int priority = 0;
             bool opaque = false;
+            bool shadow = false;
+            bool color_msb = false;
+            int colorcalc_index = 0;
             if (pixelsize2) {
                 const std::size_t off =
                     (static_cast<std::size_t>(y) * static_cast<std::size_t>(vdp1width) + static_cast<std::size_t>(vx)) *
@@ -831,6 +977,7 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
                         (spritetype < 8 && !sprite_window_enabled)) {
                         color = rgb555_to_argb(pixel);
                         priority = prioritytable[0];
+                        color_msb = true;
                         opaque = true;
                     }
                 } else {
@@ -842,10 +989,14 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
                         // opaque black dot at the sprite priority.
                         color = 0xFF000000u;
                         priority = prioritytable[spi.priority];
+                        shadow = true;
                         opaque = true;
                     } else {
-                        color = cram_color(cram, cmode, vdp1coloroffset + static_cast<u32>(pix));
+                        const u32 pal = vdp1coloroffset + static_cast<u32>(pix);
+                        color = cram_color(cram, cmode, pal);
+                        color_msb = cram_msb(cram, cmode, pal);
                         priority = prioritytable[spi.priority];
+                        colorcalc_index = spi.colorcalc;
                         opaque = true;
                     }
                 }
@@ -860,16 +1011,24 @@ void draw_sprite_layer(const RegView& regs, std::span<const u8> cram, int cmode,
                 const SpritePixelInfo spi = decode_sprite_pixel(spritetype, pix);
                 if (spi.normalshadow) {
                     color = 0xFF000000u;
+                    shadow = true;
                 } else {
-                    color = cram_color(cram, cmode, vdp1coloroffset + static_cast<u32>(pix));
+                    const u32 pal = vdp1coloroffset + static_cast<u32>(pix);
+                    color = cram_color(cram, cmode, pal);
+                    color_msb = cram_msb(cram, cmode, pal);
+                    colorcalc_index = spi.colorcalc;
                 }
                 priority = prioritytable[spi.priority];
                 opaque = true;
             }
             if (opaque) {
-                // TODO(re): sprite color calculation window and CCCTL alpha
-                // blending; with the title register state dots are opaque.
-                put_layer_pixel(row[x], color, priority);
+                bool cc = false;
+                if (!shadow) {
+                    cc = sprite_cc_condition(regs, priority, color_msb);
+                    if (cc && test_both_window(ccwctl, ccclip, x, y) == 0) cc = false;
+                }
+                put_layer_pixel(row[x], color, priority, cc,
+                                sprite_ratio[colorcalc_index & 7]);
             }
         }
     }
@@ -896,9 +1055,25 @@ u32 back_screen_color(const RegView& regs, std::span<const u8> vram, int y) {
     return rgb555_to_argb(dot);
 }
 
+int scroll_color_ratio(const RegView& regs, int index) {
+    switch (index) {
+        case 0:
+            return regs.w(0x108) & 0x1F;
+        case 1:
+            return (regs.w(0x108) >> 8) & 0x1F;
+        case 2:
+            return regs.w(0x10A) & 0x1F;
+        default:
+            return (regs.w(0x10A) >> 8) & 0x1F;
+    }
+}
+
 void common_layer_setup(Layer& li, int index, const RegView& regs) {
     const u16 sfprmd = regs.w(0xEA);
     li.specialprimode = (sfprmd >> (2 * index)) & 0x3;
+    li.cc_enable = (regs.w(0xEC) & (1u << index)) != 0;
+    li.specialcolormode = (regs.w(0xEE) >> (2 * index)) & 0x3;
+    li.ccr = scroll_color_ratio(regs, index);
     const u16 sfsel = regs.w(0x24);
     const u16 sfcode = regs.w(0x26);
     if ((sfsel & (1u << index)) != 0) {
@@ -1112,6 +1287,7 @@ void Vdp2::render(video::FrameBuffer& target, const Vdp1& vdp1) const {
             li.y = regs.w(0x74) & 0x7FF;
             li.base_charaddr = static_cast<int>(regs.w(0x3C) & 0x7u) * 0x20000;
             li.base_paladdr = static_cast<int>(regs.w(0x2C) & 0x7u) << 8;
+            li.specialcolorfunction = (regs.w(0x2C) & 0x10u) >> 4;
         } else {
             li.mapwh = 2;
             read_plane_size(li, plsz);
@@ -1142,6 +1318,7 @@ void Vdp2::render(video::FrameBuffer& target, const Vdp1& vdp1) const {
             // NOTE: Yabause reads BMPNA bits 8-10 here (vidsoft.c NBG1 bitmap);
             // kept for parity pending hardware/manual confirmation.
             li.base_paladdr = regs.w(0x2C) & 0x700;
+            li.specialcolorfunction = (regs.w(0x2C) & 0x1000u) >> 12;
         } else {
             li.mapwh = 2;
             read_plane_size(li, static_cast<u16>(plsz >> 2));
@@ -1212,26 +1389,81 @@ void Vdp2::render(video::FrameBuffer& target, const Vdp1& vdp1) const {
                       base + pixel_count * kSlotNbg2);
     draw_scroll_layer(layers[3], regs, vram_, cram_, iwidth, iheight, color_mode_actual,
                       base + pixel_count * kSlotNbg3);
-    draw_sprite_layer(regs, cram_, color_mode_actual, vdp1, iwidth, iheight, base + pixel_count * kSlotSprite);
+    draw_sprite_layer(regs, vram_, cram_, color_mode_actual, vdp1, iwidth, iheight,
+                      base + pixel_count * kSlotSprite);
     // kSlotRbg0 stays empty until rotated screens are implemented.
 
     // Resolve priorities per dot: higher 3-bit priority wins; equal priorities
     // follow the fixed hardware order sprite > RBG0 > NBG0 > NBG1 > NBG2 > NBG3.
+    // When the top screen enables color calculation, blend it with the second
+    // screen (or the back screen when there is no lower opaque layer).
+    const u16 ccctl = regs.w(0xEC);
+    const bool cc_add_as_is = (ccctl & 0x100u) != 0;     // CCMD = 1
+    const bool cc_bottom_ratio = (ccctl & 0x200u) != 0;  // CCRTMD = 1
+    const int back_ratio = (regs.w(0x10E) >> 8) & 0x1F;
     for (int y = 0; y < iheight; ++y) {
         const u32 back = back_screen_color(regs, vram_, y);
         for (int x = 0; x < iwidth; ++x) {
             const std::size_t idx = static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x);
-            u32 color = back;
-            int best_priority = 0;
-            int best_slot = kSlotCount;
+            int top_slot = -1;
+            int top_priority = 0;
+            int second_slot = -1;
+            int second_priority = 0;
+            auto better = [](int slot, int priority, int other_slot, int other_priority) {
+                return priority > other_priority ||
+                       (priority == other_priority && slot < other_slot);
+            };
             for (int slot = 0; slot < kSlotCount; ++slot) {
-                const LayerPixel& lp = candidates[static_cast<std::size_t>(slot) * pixel_count + idx];
+                const LayerPixel& lp =
+                    candidates[static_cast<std::size_t>(slot) * pixel_count + idx];
                 if (lp.valid == 0 || lp.priority == 0) continue;
-                if (static_cast<int>(lp.priority) > best_priority ||
-                    (static_cast<int>(lp.priority) == best_priority && slot < best_slot)) {
-                    best_priority = static_cast<int>(lp.priority);
-                    best_slot = slot;
-                    color = lp.color;
+                const int priority = static_cast<int>(lp.priority);
+                if (top_slot < 0 || better(slot, priority, top_slot, top_priority)) {
+                    second_slot = top_slot;
+                    second_priority = top_priority;
+                    top_slot = slot;
+                    top_priority = priority;
+                } else if (second_slot < 0 ||
+                           better(slot, priority, second_slot, second_priority)) {
+                    second_slot = slot;
+                    second_priority = priority;
+                }
+            }
+            u32 color = back;
+            if (top_slot >= 0) {
+                const LayerPixel& top =
+                    candidates[static_cast<std::size_t>(top_slot) * pixel_count + idx];
+                color = top.color;
+                if (top.colorcalc != 0) {
+                    u32 second_color = back;
+                    int second_ratio = back_ratio;
+                    if (second_slot >= 0) {
+                        const LayerPixel& second =
+                            candidates[static_cast<std::size_t>(second_slot) * pixel_count + idx];
+                        second_color = second.color;
+                        second_ratio = static_cast<int>(second.ratio);
+                    }
+                    if (cc_add_as_is) {
+                        const auto add = [](u32 a, u32 b) {
+                            const u32 c = a + b;
+                            return c > 0xFFu ? 0xFFu : c;
+                        };
+                        const u32 r = add((color >> 16) & 0xFFu, (second_color >> 16) & 0xFFu);
+                        const u32 g = add((color >> 8) & 0xFFu, (second_color >> 8) & 0xFFu);
+                        const u32 b = add(color & 0xFFu, second_color & 0xFFu);
+                        color = 0xFF000000u | (r << 16) | (g << 8) | b;
+                    } else {
+                        const int ratio = cc_bottom_ratio ? second_ratio
+                                                          : static_cast<int>(top.ratio);
+                        const u32 top_weight = static_cast<u32>(31 - ratio);
+                        const u32 second_weight = static_cast<u32>(ratio + 1);
+                        const auto mix = [&](int shift) {
+                            const u32 a = (color >> shift) & 0xFFu;
+                            const u32 b = (second_color >> shift) & 0xFFu;
+                            return ((a * top_weight + b * second_weight + 16u) >> 5) & 0xFFu;
+                        };
+                        color = 0xFF000000u | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+                    }
                 }
             }
             target.pixels[idx] = color;

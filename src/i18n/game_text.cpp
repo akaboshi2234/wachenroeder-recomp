@@ -15,22 +15,17 @@ const PixelFont font{};
 u32 word(Bytes b, size_t i) { return (u32(b[i]) << 8) | b[i + 1]; }
 u32 pointer(Bytes b, size_t i) { return (word(b, i) << 16) | word(b, i + 2); }
 u64 hash(Bytes b) { return verify::fnv1a64_update(verify::kFnvOffsetBasis, b); }
-struct Bank {
-    size_t start, first, size;
-    u64 signature;
-    Text prefix;
-};
-constexpr Bank banks[] = {
+constexpr TextBank banks[] = {
 #include "game_index.inc"
 };
 
 // Match an expanded member, not a CD read or elapsed frame. A partially
 // overwritten workspace must not inherit the preceding scene's translation.
-const Bank *identify(Bytes ram) {
+const TextBank *identify(Bytes ram, std::span<const TextBank> marker_banks) {
     if (ram.size() < 8) return nullptr;
     auto header = pointer(ram, 0);
     if (!header || header > 0x2000) return nullptr;
-    for (auto &b : banks) {
+    for (auto &b : marker_banks) {
         if (header != (b.start ? b.start : b.first) || ram.size() < b.size || pointer(ram, b.start) != b.first)
             continue;
         if (hash(ram.first(b.size)) == b.signature) return &b;
@@ -177,13 +172,15 @@ bool menu(Frame &out, const Frame &f) {
 
 // Recover glyph indices from the visible Saturn ink plane, using the player's
 // ASCII.PAC in low WRAM. Matching the actual pixels handles pauses, loading a
-// state, text reveal, and windows hidden between consecutive lines.
+// state, text reveal, and windows hidden between consecutive lines. Dialogue
+// glyphs use gray ink while battle menus/PSEL use white ink; keep the color
+// exact so unrelated map pixels cannot contaminate a glyph cell.
 using Tile = std::array<u8, 32>;
-Tile ink(const Frame &f, int x, int y) {
+Tile ink(const Frame &f, int x, int y, u32 rgb = 0xa0a0a0) {
     Tile tile{};
     for (int j = 0; j < 16; ++j)
         for (int i = 0; i < 16; ++i)
-            if ((f.pixels[static_cast<size_t>((y + j) * 320 + x + i)] & 0xffffff) == 0xa0a0a0)
+            if ((f.pixels[static_cast<size_t>((y + j) * 320 + x + i)] & 0xffffff) == rgb)
                 tile[static_cast<size_t>(j * 2 + i / 8)] |= static_cast<u8>(128 >> (i % 8));
     return tile;
 }
@@ -192,7 +189,7 @@ struct Match {
     unsigned score = 0;
     bool tied = false;
 };
-Match recognize(const Frame &frame, Bytes low, Bytes data, const Bank &bank, bool bottom, size_t cursor) {
+Match recognize(const Frame &frame, Bytes low, Bytes data, const TextBank &bank, bool bottom, size_t cursor) {
     // Scan only possible first-line positions. A name occupies the first row
     // on page zero; later pages can start there directly.
     std::array<Tile, 39> cells{};
@@ -258,7 +255,10 @@ Text paragraph(Text text, size_t page, size_t pages) {
 }
 } // namespace
 
-GameText::GameText(const StringTable &table) : portuguese_(table.locale() == "pt-BR") {
+GameText::GameText(const StringTable &table) : GameText(table, banks) {}
+
+GameText::GameText(const StringTable &table, std::span<const TextBank> banks)
+    : banks_(banks), portuguese_(table.locale() == "pt-BR") {
     if (!portuguese_ && table.locale() != "en-US") return;
     for (auto &e : table.entries()) {
         const auto &value = portuguese_ ? e.target_pt_br : e.ref_en;
@@ -275,20 +275,27 @@ Text GameText::lookup(Text key) const {
 // extend a label over a neighbour, icon or selection marker.
 bool GameText::fixed_rows(const Frame &f, Bytes low) {
     bool changed = false;
-    // Index each visible tile once even if several banks are resident.
-    std::unordered_multimap<u64, int> positions;
+    // Index each visible tile once even if several banks are resident. Keep the
+    // ink color per candidate: dialogue/box text is gray, battle menus white.
+    struct Candidate {
+        int xy;
+        u32 rgb;
+    };
+    std::unordered_multimap<u64, Candidate> positions;
     bool indexed = false;
     for (size_t base = 0; base + 8 < low.size(); base += 0x800) {
         auto data = low.subspan(base);
         auto first = pointer(data, 0);
         if (first != 128 && first != 4) continue;
-        auto bank = identify(data);
+        auto bank = identify(data, banks_);
         if (!bank || !bank->prefix.starts_with("m") || bank->start != 0) continue;
         if (!indexed) {
             for (int y = 0; y <= 208; y += 8)
                 for (int x = 0; x <= 304; x += 8) {
-                    auto tile = ink(f, x, y);
-                    if (tile != Tile{}) positions.emplace(hash(tile), 320 * y + x);
+                    for (u32 rgb : {0xf8f8f8u, 0xa0a0a0u}) {
+                        auto tile = ink(f, x, y, rgb);
+                        if (tile != Tile{}) positions.emplace(hash(tile), Candidate{320 * y + x, rgb});
+                    }
                 }
             indexed = true;
         }
@@ -309,13 +316,14 @@ bool GameText::fixed_rows(const Frame &f, Bytes low) {
                 if (first_code <= 32 || first_code >= 3443) continue;
                 auto candidates = positions.equal_range(hash(low.subspan((first_code - 32) * 32, 32)));
                 for (auto it = candidates.first; it != candidates.second; ++it) {
-                    int x = it->second % 320, y = it->second / 320;
+                    int x = it->second.xy % 320, y = it->second.xy / 320;
+                    const u32 rgb = it->second.rgb;
                     if (x + width > 320) continue;
                     size_t p = left;
                     for (; p < right; p += 2) {
                         auto code = word(data, p);
                         if (code < 32 || code >= 3443) break;
-                        auto tile = ink(f, x + static_cast<int>(p - left) * 8, y);
+                        auto tile = ink(f, x + static_cast<int>(p - left) * 8, y, rgb);
                         if (!std::equal(tile.begin(), tile.end(), low.begin() + (code - 32) * 32)) break;
                     }
                     if (p != right) continue;
@@ -345,7 +353,7 @@ const Frame &GameText::present(const Frame &f, Bytes low, Bytes high) {
     if (strings_.empty()) return f;
     for (size_t base : {0xb5000u, 0xb0000u, 0xf6000u}) {
         auto data = low.subspan(base);
-        auto bank = identify(data);
+        auto bank = identify(data, banks_);
         if (!bank) continue;
         const bool bottom = bank->prefix.starts_with("opmes") || bank->prefix.starts_with("vtkall");
         size_t cursor = pointer(high, 0x72368) == base + 0x200000 ? pointer(high, 0x7236c) : 0;

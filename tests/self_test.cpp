@@ -7,6 +7,8 @@
 //
 // Built as the `wach_selftest` CTest target; WACH_TEST_SOURCE_DIR points at the
 // repository root so sample config/string files are found from any cwd.
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -334,6 +336,69 @@ void test_string_tables() {
 
 std::u32string U(const char* utf8) { return wach::i18n::utf8_to_utf32(utf8); }
 std::string A(const std::u32string& text) { return wach::i18n::utf32_to_utf8(text); }
+
+void test_game_text_battle_overlay() {
+    using namespace wach;
+    using namespace wach::i18n;
+    std::string error;
+    StringTable table;
+    CHECK(table.load_from_string(
+        "{\"schema\":\"wach.stringtable/1\",\"locale\":\"pt-BR\",\"entries\":["
+        "{\"id\":\"mm01.02.0000.0000\",\"context\":\"test\",\"status\":\"approved\",\"target_pt_br\":\"Comandos\"}]}",
+        &error));
+
+    // Synthetic MM01.PS:2-shaped bank: one 16-word record field, eight visible
+    // glyphs (code 307) followed by ideographic-space padding. Source-free,
+    // like game_index.inc: only a signature and layout are supplied.
+    std::vector<u8> low(0x100000, 0), high(0x100000, 0);
+    constexpr u32 code = 307;
+    constexpr size_t glyph_offset = (code - 32) * 32;
+    std::array<u8, 32> glyph{};
+    for (int row = 0; row < 16; ++row) {
+        const u16 bits = row == 0 ? 0xffff : 0x8001;
+        glyph[static_cast<size_t>(row * 2)] = static_cast<u8>(bits >> 8);
+        glyph[static_cast<size_t>(row * 2 + 1)] = static_cast<u8>(bits & 0xff);
+    }
+    std::copy(glyph.begin(), glyph.end(), low.begin() + glyph_offset);
+
+    std::array<u8, 40> raw{};
+    raw[3] = 4;  // pointer table: one record at offset 4
+    for (size_t i = 0; i < 8; ++i) {
+        raw[6 + i * 2] = static_cast<u8>(code >> 8);
+        raw[7 + i * 2] = static_cast<u8>(code & 0xff);
+        raw[22 + i * 2] = 0;
+        raw[23 + i * 2] = 0x20;
+    }
+    const TextBank bank{0, 4, raw.size(), verify::fnv1a64(raw), "mm01.02."};
+    std::copy(raw.begin(), raw.end(), low.begin() + 0x800);
+    std::array<TextBank, 1> banks{bank};
+
+    const auto make_frame = [&](u32 ink) {
+        video::FrameBuffer frame;
+        frame.resize(320, 224);
+        frame.clear(0xff202020u);
+        for (size_t i = 0; i < 8; ++i)
+            for (int row = 0; row < 16; ++row)
+                for (int col = 0; col < 16; ++col) {
+                    const u16 bits = row == 0 ? 0xffff : 0x8001;
+                    if (bits & (0x8000u >> col))
+                        frame.pixels[static_cast<size_t>((16 + row) * 320 + 16 + i * 16 + col)] = ink;
+                }
+        return frame;
+    };
+
+    GameText text(table, banks);
+    for (u32 ink : {0xfff8f8f8u, 0xffa0a0a0u}) {
+        auto frame = make_frame(ink);
+        const auto& out = text.present(frame, low, high);
+        CHECK(&out != &frame);
+        CHECK_EQ(out.pixels[static_cast<size_t>(16 * 320 + 16)], 0xff101821u);  // panel
+        CHECK_EQ(frame.pixels[static_cast<size_t>(16 * 320 + 16)], ink);        // input untouched
+    }
+    auto dark = make_frame(0xff808080u);
+    const auto& untouched = text.present(dark, low, high);
+    CHECK(&untouched == &dark);
+}
 
 void test_text_layout() {
     using namespace wach::i18n;
@@ -1299,6 +1364,7 @@ int main() {
     test_json_mini();
     test_encoding();
     test_string_tables();
+    test_game_text_battle_overlay();
     test_text_layout();
     test_locale();
     test_recomp();

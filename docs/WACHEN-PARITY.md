@@ -61,8 +61,8 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 | P0 | Campanha/batalha | Batalha 1 é alcançável e parcialmente interativa, mas **não há replay/teste que a vença e volte à história**; o texto do README (v0.1) ficou desatualizado | `t_8f4ad370` |
 | P0 | Campanha | Após a Batalha 1, não se sabe onde a campanha para (31 mapas `MM01`–`MM31` no disco) | `t_1e69ec3c` (filha de `t_8f4ad370`) |
 | P0 | SCSP/áudio | PCM dry/key-on/loops/pitch/pan/MVOL funcionando (prologo 4.500 quadros: `nonzero frames=2996`); DSP/ADSR/timers/FM/DMA ainda não modelados | `t_fd0b2800` → `t_450f60b2` |
-| P1 | VDP2 | Color calculation/transparência, line windows e sprite window incompletos (`TODO(re)` em `vdp2.cpp`); seleção do menu de sistema **muda estado e CRAM mas o pixel renderizado não muda**; sem testes de render | `t_fa547489` |
-| P1 | VDP1/VDP2 | Rotação/RBG1, tabela de rotação VDP1 (`TVMR` bit 1), sombras e CC de sprite pendentes (`TODO(re)`); Batalha 1 usa 1,2 M de sprites distorcidos (opcode 2) | `t_2dd0b164` |
+| P1 | VDP2 | Color calculation (CCCTL/CCR ratios/CCMD/CCRTMD/special modes/CC window) e line windows (LWTA0/1, por linha, janela retangular) implementados com testes sintéticos; sprite window/rotação seguem `TODO(re)` | `t_fa547489` (parcial: CC/transp./line windows) |
+| P1 | VDP1/VDP2 | Rotação/RBG1, tabela de rotação VDP1 (`TVMR` bit 1) e sombras seguem pendentes (`TODO(re)`); Batalha 1 usa 1,2 M de sprites distorcidos (opcode 2). CC de sprite VDP2 (SPCCEN/SPCCCS/CCRS) foi coberto agora | `t_2dd0b164` |
 | P1 | AOT/desempenho | `--prepare` descobre só 380 quadros (boot/título, 5.206 blocos); campanha roda no interpretador a ~30 fps | `t_e78d5a5e` |
 | P1 | Saves | `diag backup: dirty=0` até 53.600; salvar/carregar pelo menu do jogo (backup RAM Saturn) não verificado | `t_475d0afc` |
 | P1 | Autosave | Heurística de “battle exit” por leituras de CD não foi testada numa batalha real | `t_9f6c5c02` |
@@ -109,19 +109,39 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 
 ### 3. VDP1 / VDP2 (P1)
 
-- **TODOs observados em `src/runtime/vdp2.cpp`:** line windows + VDP1 (linha 130),
+- **Implementado nesta tarefa (worktree `wach/vdp2`):** cálculo de cor do VDP2
+  `CCCTL` em 0xEC, `CCRNA/B/R/LB` em 0x108–0x10E, `CCMD` adição saturada, `CCRTMD`
+  razão pelo topo/segunda imagem, razões 31:1..0:32, modos especiais 0–3 do
+  `SFCCMD` e janela de cálculo de cor `WCTLD>>8`) e line windows (`LWTA0/1` bits
+  15 e endereço ×4, tabela por linha com escala de resolução TVMD, interlace
+  single-density compartilhando pares de linhas, `xend=0xFFFF` inválido e
+  `start>end` = tela toda fora). Transparência de dot 0/RGB e janelas W0/W1
+  (AND/OR) foram cobertas por testes; a janela de sprite VDP1 continua TODO.
+- **Testes:** `tests/vdp2_test.cpp` (`wach_vdp2_test`) cobre razões 0/15/31, modos
+  CCMD/CCRTMD, saturação de adição, janela CC, line windows retangulares/por
+  linha/interlace, `start>end`, transparência on/off (BGON bit 8) e modos
+  especiais 1/3 com MSB de CRAM/BMPNA. Nenhum asset de jogo é necessário.
+- **Evidência no disco local:** replay de 3.100 quadros (título→prólogo) e rota
+  PSEL→Batalha 1 (900 quadros, save local) produziram PPM e checkpoint idênticos
+  ao binário de `auto/dev` (mesmos hashes; ver commit), sem regressão visual.
+- **TODOs restantes em `src/runtime/vdp2.cpp`:** rotação/RBG1, tabela de rotação
+  VDP1 (`TVMR` bit 1), sombras VDP1/VDP2, sprite window, line color screen, color
+  offset e gradation/extended color calculation. A seleção do menu de sistema
+  ainda depende de o jogo exercitar CC/janelas; não foi alegado pixel-oráculo.
+
+- **TODOs observados em `src/runtime/vdp2.cpp` antes desta tarefa:** line windows + VDP1 (linha 130),
   sprite window (159), color calculation alpha/line screen/offset (642), tabela de
   rotação VDP1/TVMR bit 1 (807), shadow aproximado (841), sprite color calc/CCCTL (870),
   RBG1 rotação desligado (1104). `vdp2.hpp` também marca limites.
-- **Evidência de bug/limite:** no menu de sistema da Batalha 1, `Up`/`Down` alteram
+- **Evidência de bug/limite (histórico):** no menu de sistema da Batalha 1, `Up`/`Down` alteram
   `wram_h`/`cram` no checkpoint, mas o PPM renderizado é **idêntico pixel a pixel** ao
   estado sem input (`probes_battle/none` × `up_hold`/`down_hold`); o item selecionado não
   aparece. Cenas de quarto/rua mostram grandes áreas azuis chapadas sem comparação com
   oráculo (não afirmamos que sejam bug sem essa comparação).
 - **VDP1:** opcodes usados na Batalha 1: 1=6.708, 2=1.215.183 (distorcidos), 4=2.666,
   8/9/10=6.000 cada; `edsr=3 tvr=0 ptmr=2`. Rotação/rotação RBG e sombras seguem parciais.
-- **Testes:** não há testes de render VDP1/VDP2 no repo; adicionar testes sintéticos
-  determinísticos nas tarefas `t_fa547489` e `t_2dd0b164`.
+- **Testes:** agora há `wach_vdp2_test` (sintético, determinístico); VDP1 ainda sem
+  testes de render próprios.
 
 ### 4. SCSP / CD / áudio (P0/P2)
 
@@ -195,6 +215,11 @@ ainda tem vários `TODO(re)`, a AOT só cobre boot/título (a campanha roda no i
 2. **`README.md` e `docs/m3-linux.md`:** estado real documentado (Batalha 1 alcançável;
    campanha completa/áudio/saves do jogo ainda não verificados; rota PSEL e evidências).
 3. **`docs/WACHEN-PARITY.md`:** esta auditoria e a fila de tarefas.
+4. **`src/runtime/vdp2.cpp` + `tests/vdp2_test.cpp`:** color calculation do VDP2
+   (razões, CCMD/CCRTMD, janela de CC, modos especiais, CC de sprite) e line
+   windows (LWTA0/LWTA1, escala TVMD, interlace, `start>end`) implementados com
+   `wach_vdp2_test` sintético; PPM/checkpoint de 3.100 quadros e da rota
+   PSEL→Batalha 1 idênticos ao binário anterior.
 
 ## Limites desta auditoria
 
